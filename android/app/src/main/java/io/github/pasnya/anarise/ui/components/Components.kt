@@ -1,4 +1,4 @@
-package com.example.vlessvpn.ui.components
+package io.github.pasnya.anarise.ui.components
 
 import android.content.pm.PackageManager
 import androidx.compose.foundation.Image

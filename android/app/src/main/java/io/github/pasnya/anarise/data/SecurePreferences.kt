@@ -1,4 +1,4 @@
-package com.example.vlessvpn.data
+package io.github.pasnya.anarise.data
 
 import android.content.Context
 import android.content.SharedPreferences

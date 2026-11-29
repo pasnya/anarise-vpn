@@ -1,10 +1,10 @@
-package com.example.vlessvpn
+package io.github.pasnya.anarise
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.*
-import com.example.vlessvpn.ui.screens.DashboardScreen
-import com.example.vlessvpn.ui.screens.SettingsScreen
-import com.example.vlessvpn.ui.screens.SplitTunnelingScreen
+import io.github.pasnya.anarise.ui.screens.DashboardScreen
+import io.github.pasnya.anarise.ui.screens.SettingsScreen
+import io.github.pasnya.anarise.ui.screens.SplitTunnelingScreen
 
 enum class AppScreen {
     MAIN,

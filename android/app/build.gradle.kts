@@ -19,7 +19,7 @@ val releaseSigningConfigured = listOf(
 ).all { !it.isNullOrBlank() }
 
 android {
-    namespace = "com.example.vlessvpn"
+    namespace = "io.github.pasnya.anarise"
     sourceSets.getByName("main").assets.srcDir("../../shared")
     compileSdk = (project.findProperty("compileSdkOverride") as? String)?.toIntOrNull() ?: 36
 
@@ -28,11 +28,11 @@ android {
         abortOnError = true
     }
     defaultConfig {
-        applicationId = "com.example.vlessvpn"
+        applicationId = "io.github.pasnya.anarise"
         minSdk = 24
         targetSdk = 36
-        versionCode = 36
-        versionName = "1.4.25"
+        versionCode = 37
+        versionName = "1.4.26"
         ndk {
             abiFilters.add("arm64-v8a")
         }

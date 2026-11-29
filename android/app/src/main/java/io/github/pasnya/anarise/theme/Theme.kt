@@ -1,4 +1,4 @@
-package com.example.vlessvpn.theme
+package io.github.pasnya.anarise.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme

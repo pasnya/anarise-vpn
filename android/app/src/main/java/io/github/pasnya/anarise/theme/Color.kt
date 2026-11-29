@@ -1,4 +1,4 @@
-package com.example.vlessvpn.theme
+package io.github.pasnya.anarise.theme
 
 import androidx.compose.ui.graphics.Color
 

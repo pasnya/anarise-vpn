@@ -1,4 +1,4 @@
-package com.example.vlessvpn.ui.screens
+package io.github.pasnya.anarise.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -15,8 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.vlessvpn.MainViewModel
-import com.example.vlessvpn.ui.components.SettingSwitchCard
+import io.github.pasnya.anarise.MainViewModel
+import io.github.pasnya.anarise.ui.components.SettingSwitchCard
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
