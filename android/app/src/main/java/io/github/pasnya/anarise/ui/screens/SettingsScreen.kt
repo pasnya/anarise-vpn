@@ -1,6 +1,8 @@
 package io.github.pasnya.anarise.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,11 +25,13 @@ import io.github.pasnya.anarise.ui.components.SettingSwitchCard
 fun SettingsScreen(
     viewModel: MainViewModel,
     onNavigateToSplitTunneling: () -> Unit,
+    onNavigateToGeoRouting: () -> Unit,
     onBack: () -> Unit
 ) {
     val killSwitch by viewModel.killSwitchEnabled.collectAsState()
     val autoStart by viewModel.autoStartEnabled.collectAsState()
     val autoReconnect by viewModel.autoReconnectEnabled.collectAsState()
+    val geoRouting by viewModel.geoRoutingRules.collectAsState()
 
     Scaffold(
         topBar = {
@@ -49,6 +53,7 @@ fun SettingsScreen(
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
                 .padding(paddingValues)
+                .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
@@ -73,7 +78,42 @@ fun SettingsScreen(
                 onCheckedChange = { viewModel.toggleAutoReconnect(it) }
             )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Card(
+                onClick = onNavigateToGeoRouting,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Гео-маршрутизация",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (geoRouting.isBlank()) "Весь трафик идёт через VPN"
+                            else "Правил: ${geoRouting.lines().count { it.isNotBlank() }}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = "Перейти"
+                    )
+                }
+            }
 
             Card(
                 onClick = onNavigateToSplitTunneling,
@@ -90,7 +130,7 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Раздельное туннелирование",
                             fontWeight = FontWeight.Bold,

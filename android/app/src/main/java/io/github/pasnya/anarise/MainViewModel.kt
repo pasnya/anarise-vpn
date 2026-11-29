@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.vyomtunnel.sdk.VyomVpnManager
+import io.github.vyomtunnel.sdk.utils.GeoRouting
 import io.github.vyomtunnel.sdk.VyomState
 import io.github.vyomtunnel.sdk.models.VyomIpInfo
 import kotlinx.coroutines.*
@@ -24,6 +25,7 @@ data class AppUpdateOffer(val version: String, val releaseUrl: String)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     companion object {
+        private val LINE_SEPARATOR = 10.toChar().toString()
         const val MAX_SUBSCRIPTION_BYTES = 1 * 1024 * 1024
         const val EXTERNAL_CONFIG_BATCH_SIZE = 200
         const val EXTERNAL_TRAFFIC_BATCH_SIZE = 20
@@ -125,6 +127,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _autoReconnectEnabled = MutableStateFlow(false)
     val autoReconnectEnabled: StateFlow<Boolean> = _autoReconnectEnabled.asStateFlow()
 
+    private val _geoRoutingRules = MutableStateFlow("")
+    val geoRoutingRules: StateFlow<String> = _geoRoutingRules.asStateFlow()
+
     private val listener = object : VyomVpnManager.VyomListener {
         override fun onStateChanged(state: VyomState) {
             _vpnState.value = state
@@ -167,6 +172,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _killSwitchEnabled.value = VyomVpnManager.isKillSwitchEnabled(application)
             _autoStartEnabled.value = VyomVpnManager.isAutoStartEnabled(application)
             _autoReconnectEnabled.value = VyomVpnManager.isAutoReconnectEnabled(application)
+            _geoRoutingRules.value = VyomVpnManager.getGeoRoutingRules(application)
             loadHistory()
 
             // Populate Vless link from latest history item if available
@@ -223,6 +229,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun toggleAutoStart(enabled: Boolean) {
         VyomVpnManager.setAutoStartEnabled(getApplication(), enabled)
         _autoStartEnabled.value = enabled
+    }
+
+    /** @return null when the rules were saved, otherwise the reason they were not. */
+    fun saveGeoRoutingRules(rules: String): String? = try {
+        GeoRouting.parse(rules)
+        val normalized = rules.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(LINE_SEPARATOR)
+        VyomVpnManager.setGeoRoutingRules(getApplication(), normalized)
+        _geoRoutingRules.value = normalized
+        null
+    } catch (e: Throwable) {
+        e.message ?: "Не удалось сохранить правила."
     }
 
     fun toggleAutoReconnect(enabled: Boolean) {

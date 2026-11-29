@@ -46,6 +46,7 @@ object VyomVpnManager {
     private var notificationConfig = VyomNotificationConfig()
     private val excludedApps = mutableSetOf<String>()
     private const val KEY_KILL_SWITCH = "kill_switch_enabled"
+    private const val KEY_GEO_ROUTING = "geo_routing_rules"
     const val ACTION_NO_INTERNET = "io.github.vyomtunnel.NO_INTERNET"
     private const val LOCAL_SOCKS_PORT = 20808
     private val configVerificationLock = Any()
@@ -562,6 +563,20 @@ object VyomVpnManager {
     fun isAutoStartEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_AUTO_START, false)
+
+    /** Geo rules in the shared `geosite:category-ru=direct` text format. */
+    fun setGeoRoutingRules(context: Context, rules: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_GEO_ROUTING, rules).apply()
+    }
+
+    /**
+     * Read by the VPN process, which runs separately from the UI. The value is
+     * written before the service starts, so the service sees the current one.
+     */
+    fun getGeoRoutingRules(context: Context): String =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_GEO_ROUTING, "") ?: ""
 
     fun setAutoReconnectEnabled(context: Context, enabled: Boolean) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

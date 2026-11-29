@@ -366,7 +366,7 @@ class VyomVpnService : TProxyService() {
                 Thread.sleep(500)
 
                 NativeEngine.initNative(this)
-                val resolvedXrayConfig = resolveXrayConfigDoh(xrayConfig)
+                val resolvedXrayConfig = applyGeoRouting(resolveXrayConfigDoh(xrayConfig))
 
                 val result = NativeEngine.startXray(resolvedXrayConfig, assetPath)
                 VyomLogger.i(this, "Xray started: $result")
@@ -637,6 +637,28 @@ class VyomVpnService : TProxyService() {
             } catch (_: Exception) {}
         }
         return trimmed
+    }
+
+    /**
+     * Applies the user's geo rules to the config before the engine starts.
+     * Only Xray-based protocols pass through here: Hysteria2 and Mieru run as
+     * separate engines with no routing table of their own.
+     */
+    private fun applyGeoRouting(config: String): String = try {
+        val rules = VyomVpnManager.getGeoRoutingRules(this)
+        if (rules.isBlank()) {
+            config
+        } else {
+            // geoip.dat / geosite.dat normally land in filesDir when the app starts,
+            // but a boot-time start can reach the service first.
+            io.github.vyomtunnel.sdk.utils.AssetUtils.copyAssets(this)
+            val applied = io.github.vyomtunnel.sdk.utils.GeoRouting.applyToXrayConfig(config, rules)
+            VyomLogger.i(this, "Geo routing applied: ${rules.lines().count { it.isNotBlank() }} rule(s)")
+            applied
+        }
+    } catch (e: Throwable) {
+        VyomLogger.e(this, "Failed to apply geo routing, falling back to the plain config", e)
+        config
     }
 
     private fun resolveXrayConfigDoh(config: String): String {
