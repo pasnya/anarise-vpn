@@ -840,7 +840,12 @@ public sealed class MacAppController
                 tun2socksProcess = null;
 
                 string tunLogPath = Path.Combine(appDataDir, "tun2socks.log");
-                string launchCmd = $"nohup \"{tunExe}\" -config \"{tunConfigPath}\" </dev/null > \"{tunLogPath}\" 2>&1 &";
+                // No nohup here. Under "do shell script ... with administrator
+                // privileges" the command has no controlling terminal, and macOS 26
+                // makes nohup fail there with "can't detach from console", so it exits
+                // and tun2socks never starts. Backgrounding with the standard streams
+                // redirected already survives the parent shell.
+                string launchCmd = $"\"{tunExe}\" -config \"{tunConfigPath}\" </dev/null > \"{tunLogPath}\" 2>&1 &";
 
                 if (!MacProxyManager.RunPrivilegedShell(launchCmd))
                 {
@@ -850,6 +855,15 @@ public sealed class MacAppController
 
                 elevatedTun2SocksStarted = true;
                 await Task.Delay(1500);
+
+                // The trailing & makes the shell report success whatever happened, so
+                // check that the process is really there before configuring routes.
+                if (!IsElevatedTun2SocksRunning())
+                {
+                    elevatedTun2SocksStarted = false;
+                    LogToUi("tun2socks не запустился. " + ReadTunnelLogTail(tunLogPath));
+                    return false;
+                }
             }
 
             if (!MacNetworkStateGuard.RecordSession(false, killSwitch, MacProxyManager.GetActiveService(), tunRoutesActive: true,
@@ -869,6 +883,35 @@ public sealed class MacAppController
         {
             LogToUi("Ошибка запуска tun2socks: " + ex.Message);
             return false;
+        }
+    }
+
+    private static bool IsElevatedTun2SocksRunning()
+    {
+        try
+        {
+            // pgrep exits with 1 and prints nothing when there is no match.
+            return !string.IsNullOrWhiteSpace(MacProxyManager.RunCommand("/usr/bin/pgrep", "-x tun2socks"));
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string ReadTunnelLogTail(string tunLogPath)
+    {
+        try
+        {
+            if (!File.Exists(tunLogPath)) return "Журнал туннеля пуст.";
+            var lines = File.ReadAllLines(tunLogPath);
+            var tail = lines.Reverse().Where(l => !string.IsNullOrWhiteSpace(l)).Take(3).Reverse();
+            string text = string.Join(" | ", tail);
+            return string.IsNullOrWhiteSpace(text) ? "Журнал туннеля пуст." : text;
+        }
+        catch (Exception ex)
+        {
+            return "Не удалось прочитать журнал туннеля: " + ex.Message;
         }
     }
 
