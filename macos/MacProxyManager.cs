@@ -347,6 +347,7 @@ public static class MacProxyManager
     }
 
     private static string[]? savedTunDnsServers;
+    private static string? savedScopedRouteInterface;
 
     public static bool ConfigureTunRoutes(string utunName, string? serverIp, string? defaultGateway)
     {
@@ -388,6 +389,27 @@ public static class MacProxyManager
             cmds.Add($"/sbin/route delete -net 128.0.0.0/1 -interface {utunName} >/dev/null 2>&1 || /sbin/route delete -net 128.0.0.0/1 >/dev/null 2>&1 || true");
             cmds.Add($"/sbin/route add -net 0.0.0.0/1 -interface {utunName}");
             cmds.Add($"/sbin/route add -net 128.0.0.0/1 -interface {utunName}");
+
+            // Geo rules that send traffic out directly rely on the core binding
+            // the socket to the physical interface (IP_BOUND_IF). macOS then
+            // restricts the route lookup to routes scoped to that interface, and
+            // a Mac with a single uplink has none: the plain default route is
+            // unscoped, so every such connect fails with ENETUNREACH. Install a
+            // scoped copy of the default route for the uplink, which only
+            // interface-bound sockets ever use.
+            var (scopedIface, scopedGateway) = GetDefaultRouteInfo();
+            scopedGateway = !string.IsNullOrWhiteSpace(defaultGateway) ? defaultGateway : scopedGateway;
+            if (!string.IsNullOrWhiteSpace(scopedIface) && !IsTunnelInterface(scopedIface)
+                && !string.IsNullOrWhiteSpace(scopedGateway))
+            {
+                savedScopedRouteInterface = scopedIface;
+                cmds.Add($"/sbin/route delete -ifscope {scopedIface} default >/dev/null 2>&1 || true");
+                cmds.Add($"/sbin/route add -ifscope {scopedIface} default {scopedGateway} >/dev/null 2>&1 || true");
+            }
+            else
+            {
+                Console.WriteLine("[MacProxyManager] No physical uplink with a gateway; geo rules routed directly may not work.");
+            }
             // Switch macOS DNS to public resolvers routed inside the utun tunnel
             // so queries never bypass the tunnel to the local LAN router (e.g. 192.168.1.1).
             cmds.Add($"/usr/sbin/networksetup -setdnsservers \"{service}\" 1.1.1.1 8.8.8.8");
@@ -425,6 +447,21 @@ public static class MacProxyManager
                 "/usr/bin/dscacheutil -flushcache >/dev/null 2>&1 || true",
                 "/usr/bin/killall -HUP mDNSResponder >/dev/null 2>&1 || true"
             };
+
+            // Drop the scoped default route added for the uplink. It duplicates
+            // the plain default route and only interface-bound sockets use it,
+            // so a leftover is harmless — still, do not leave it behind.
+            string? scopedIface = savedScopedRouteInterface;
+            if (string.IsNullOrWhiteSpace(scopedIface))
+            {
+                var (currentIface, _) = GetDefaultRouteInfo();
+                if (!IsTunnelInterface(currentIface)) scopedIface = currentIface;
+            }
+            if (!string.IsNullOrWhiteSpace(scopedIface))
+            {
+                cmds.Add($"/sbin/route delete -ifscope {scopedIface} default >/dev/null 2>&1 || true");
+                savedScopedRouteInterface = null;
+            }
 
             if (!string.IsNullOrWhiteSpace(serverIp))
             {
