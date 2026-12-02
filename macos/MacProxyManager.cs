@@ -41,8 +41,27 @@ public static class MacProxyManager
         }
     }
 
+    // A tunnel interface is never the physical uplink. Binding the direct
+    // outbound or the route to the VPN server to one sends that traffic back
+    // into the tunnel, which loops it through tun2socks and the core forever.
+    internal static bool IsTunnelInterface(string? name) =>
+        !string.IsNullOrWhiteSpace(name)
+        && (name.StartsWith("utun", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("tun", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("ipsec", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("ppp", StringComparison.OrdinalIgnoreCase));
+
     public static (string InterfaceName, string? GatewayIp) GetDefaultRouteInfo()
     {
+        // `route -n get default` looks up the route to 0.0.0.0, and the tunnel
+        // installs 0.0.0.0/1, which is more specific than the real default
+        // route. While the tunnel is up — or when its routes survived an
+        // unclean exit — that command answers utun85, so ask the routing table
+        // for the actual default entries instead and skip tunnel interfaces.
+        var (netstatIface, netstatGateway) = ReadDefaultRouteFromNetstat();
+        if (!string.IsNullOrWhiteSpace(netstatIface))
+            return (netstatIface!, netstatGateway);
+
         try
         {
             var routeOutput = RunCommand("/sbin/route", "-n get default");
@@ -51,12 +70,41 @@ public static class MacProxyManager
 
             string iface = ifaceMatch.Success ? ifaceMatch.Groups[1].Value.Trim() : "en0";
             string? gw = gwMatch.Success ? gwMatch.Groups[1].Value.Trim() : null;
+            if (IsTunnelInterface(iface))
+                return ("en0", null);
             return (iface, gw);
         }
         catch
         {
             return ("en0", null);
         }
+    }
+
+    private static (string? InterfaceName, string? GatewayIp) ReadDefaultRouteFromNetstat()
+    {
+        try
+        {
+            // Destination  Gateway        Flags  Netif  Expire
+            // default      192.168.31.1   UGScg  en0
+            string output = RunCommand("/usr/sbin/netstat", "-rn -f inet");
+            foreach (string rawLine in output.Replace("\r", "").Split('\n'))
+            {
+                string[] columns = rawLine.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                if (columns.Length < 2 || columns[0] != "default") continue;
+
+                string? iface = columns.FirstOrDefault(column => Regex.IsMatch(column, @"^[a-z]+[0-9]+$"));
+                if (iface == null || IsTunnelInterface(iface)) continue;
+
+                string? gateway = Regex.IsMatch(columns[1], @"^[0-9]+(\.[0-9]+){3}$") ? columns[1] : null;
+                return (iface, gateway);
+            }
+        }
+        catch
+        {
+            // Fall through to the route(8) lookup below.
+        }
+
+        return (null, null);
     }
 
     private static string? DetectActiveService()
@@ -322,9 +370,16 @@ public static class MacProxyManager
                 else
                 {
                     var (defIface, _) = GetDefaultRouteInfo();
-                    if (!string.IsNullOrWhiteSpace(defIface))
+                    if (!string.IsNullOrWhiteSpace(defIface) && !IsTunnelInterface(defIface))
                     {
                         cmds.Add($"/sbin/route add -host {serverIp} -interface {defIface}");
+                    }
+                    else
+                    {
+                        // Pinning the server route to the tunnel would loop the
+                        // tunnel through itself; better to leave the existing
+                        // route in place than to install a broken one.
+                        Console.WriteLine("[MacProxyManager] No physical interface for the server route; keeping the current one.");
                     }
                 }
             }
@@ -359,6 +414,11 @@ public static class MacProxyManager
 
             var cmds = new System.Collections.Generic.List<string>
             {
+                // tun2socks runs as root, so a user-level kill cannot reach it.
+                // Take it down inside this privileged shell: otherwise a copy
+                // left by an unclean exit keeps utun85 alive and immediately
+                // re-creates the routes we are deleting here.
+                "/usr/bin/killall -9 tun2socks >/dev/null 2>&1 || true",
                 "/sbin/route delete -net 0.0.0.0/1 -interface utun85 >/dev/null 2>&1 || /sbin/route delete -net 0.0.0.0/1 >/dev/null 2>&1 || true",
                 "/sbin/route delete -net 128.0.0.0/1 -interface utun85 >/dev/null 2>&1 || /sbin/route delete -net 128.0.0.0/1 >/dev/null 2>&1 || true",
                 $"/usr/sbin/networksetup -setdnsservers \"{service}\" {dnsRestoreArgs} >/dev/null 2>&1 || true",

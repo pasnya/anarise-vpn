@@ -146,7 +146,7 @@ public sealed class MacAppController
     private readonly DesktopUpdateInstaller desktopUpdateInstaller = new();
     private int updateInstallStarted;
 
-    private const string AppVersion = "1.4.27";
+    private const string AppVersion = "1.4.28";
     private const string RequiredXrayVersion = "26.7.11";
     private const int ExternalConfigBatchSize = 200;
     private const int ExternalTrafficBatchSize = 30;
@@ -546,8 +546,30 @@ public sealed class MacAppController
 
             savedServerIp = DesktopCoreServices.ExtractServerIp(parsedConfig);
             var (defaultIface, defaultGw) = MacProxyManager.GetDefaultRouteInfo();
-            activePhysicalInterfaceName = defaultIface;
-            savedDefaultGateway = defaultGw;
+            if (string.Equals(defaultIface, "utun85", StringComparison.OrdinalIgnoreCase))
+            {
+                // Our own tunnel device from a previous, unclean run: its routes
+                // still override the default route, and the root tun2socks that
+                // owns it would keep utun85 busy. Repair it before continuing.
+                LogToUi("Обнаружены маршруты незавершённого туннеля. Очистка...");
+                MacProxyManager.CleanupTunRoutes(null);
+                (defaultIface, defaultGw) = MacProxyManager.GetDefaultRouteInfo();
+            }
+
+            if (MacProxyManager.IsTunnelInterface(defaultIface))
+            {
+                // Leftover tunnel routes make the system look as if a utun were
+                // the uplink. Binding the direct outbound to it would send every
+                // geo rule marked "direct" back into the tunnel, so stay unbound.
+                LogToUi("Не удалось определить физический интерфейс: похоже, остались маршруты прошлого туннеля. Geo-правила direct могут работать неточно.");
+                activePhysicalInterfaceName = null;
+                savedDefaultGateway = null;
+            }
+            else
+            {
+                activePhysicalInterfaceName = defaultIface;
+                savedDefaultGateway = defaultGw;
+            }
 
             string configFilePath = Path.Combine(appDataDir,
                 isMieru ? "mieru_config.json" : isHysteria ? "hysteria_config.json" : "xray_config.json");

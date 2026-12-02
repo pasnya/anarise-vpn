@@ -99,7 +99,7 @@ fun DashboardScreen(
     val currentVersion = remember {
         try {
             val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
-            pInfo.versionName ?: "1.4.27"
+            pInfo.versionName ?: "1.4.28"
         } catch (e: Exception) {
             "1.1.0"
         }
