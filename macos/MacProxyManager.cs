@@ -477,10 +477,28 @@ public static class MacProxyManager
         }
     }
 
+    /// <summary>
+    /// Runs a command as root.
+    ///
+    /// Some of these commands carry the local proxy password (networksetup takes it
+    /// as an argument). The command text therefore never becomes a process argument
+    /// of ours: it is written to a script only this user can read, and the one-line
+    /// AppleScript that runs it is fed to osascript through stdin. Otherwise the
+    /// password would sit in the argument list of osascript for as long as the
+    /// authorization dialog stays open, where `ps` shows it to every local process.
+    /// </summary>
     public static bool RunPrivilegedShell(string shellCommand)
     {
+        string? scriptPath = null;
         try
         {
+            scriptPath = WritePrivilegedScript(shellCommand);
+            if (scriptPath == null)
+            {
+                Console.Error.WriteLine("[MacProxyManager] Could not stage the privileged command.");
+                return false;
+            }
+
             // Check if already root
             var idOut = RunCommand("/usr/bin/id", "-u").Trim();
             if (idOut == "0")
@@ -490,7 +508,7 @@ public static class MacProxyManager
                     StartInfo = new ProcessStartInfo
                     {
                         FileName = "/bin/sh",
-                        ArgumentList = { "-c", shellCommand },
+                        ArgumentList = { scriptPath },
                         UseShellExecute = false,
                         CreateNoWindow = true
                     }
@@ -500,22 +518,23 @@ public static class MacProxyManager
                 return !rootProc.HasExited ? StopAndFail(rootProc) : rootProc.ExitCode == 0;
             }
 
-            string escaped = shellCommand.Replace("\\", "\\\\").Replace("\"", "\\\"");
-            string appleScript = $"do shell script \"{escaped}\" with administrator privileges";
+            // The script path is ours and contains no quotes; see WritePrivilegedScript.
+            string appleScript = $"do shell script \"/bin/sh '{scriptPath}'\" with administrator privileges";
             using var proc = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
                     FileName = "/usr/bin/osascript",
+                    RedirectStandardInput = true,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 }
             };
-            proc.StartInfo.ArgumentList.Add("-e");
-            proc.StartInfo.ArgumentList.Add(appleScript);
             proc.Start();
+            proc.StandardInput.Write(appleScript);
+            proc.StandardInput.Close();
             var standardOutput = proc.StandardOutput.ReadToEndAsync();
             var standardError = proc.StandardError.ReadToEndAsync();
             if (!proc.WaitForExit(120000))
@@ -536,6 +555,42 @@ public static class MacProxyManager
         {
             Console.Error.WriteLine($"[MacProxyManager] Privileged command could not be started: {ex.Message}");
             return false;
+        }
+        finally
+        {
+            if (scriptPath != null)
+            {
+                try { File.Delete(scriptPath); } catch { }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stages the command in ~/.anarise as a file only this user can read and write.
+    /// Returns null when the path would need quoting, which would make the AppleScript
+    /// wrapper ambiguous, or when the file cannot be written.
+    /// </summary>
+    private static string? WritePrivilegedScript(string shellCommand)
+    {
+        try
+        {
+            string dir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".anarise");
+            Directory.CreateDirectory(dir);
+            if (OperatingSystem.IsMacOS())
+                File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            string path = Path.Combine(dir, $"privileged-{Guid.NewGuid():N}.sh");
+            if (path.Contains('\'') || path.Contains('"') || path.Contains('\\')) return null;
+
+            File.WriteAllText(path, "#!/bin/sh\n" + shellCommand + "\n");
+            if (OperatingSystem.IsMacOS())
+                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+            return path;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[MacProxyManager] Could not stage a privileged script: {ex.Message}");
+            return null;
         }
     }
 

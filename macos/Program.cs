@@ -158,6 +158,17 @@ public sealed class MacAppController
     {
         appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".anarise");
         Directory.CreateDirectory(appDataDir);
+        // Runtime configs here hold the local proxy credentials, so keep the whole
+        // directory out of reach of other accounts on the machine.
+        if (OperatingSystem.IsMacOS())
+        {
+            try
+            {
+                File.SetUnixFileMode(appDataDir,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
+            catch { }
+        }
         settingsPath = Path.Combine(appDataDir, "settings.json");
         historyPath = Path.Combine(appDataDir, "history.json");
         externalCachePath = Path.Combine(appDataDir, "external_cache.json");
@@ -555,6 +566,10 @@ public sealed class MacAppController
                         vpnMode ? activePhysicalInterfaceName : null);
             }
             File.WriteAllText(configFilePath, finalCoreConfig);
+            // The inbound credentials live in this file; the geo router config below
+            // is already restricted the same way.
+            if (OperatingSystem.IsMacOS())
+                File.SetUnixFileMode(configFilePath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
 
             if (gen != connectionGeneration) return;
 
@@ -783,10 +798,22 @@ public sealed class MacAppController
         try
         {
             const string utunName = "utun85";
+
+            // The proxy URL carries the local SOCKS credentials. Passing it with
+            // -proxy would publish them in the process arguments for the whole
+            // session, where any local process can read them out of `ps`. tun2socks
+            // also accepts a YAML file, so the credentials stay in a file only this
+            // user can read.
+            string tunConfigPath = Path.Combine(appDataDir, "tun2socks.yaml");
+            string proxyCredentials = proxyAuthEnabled
+                ? Uri.EscapeDataString(proxyUsername) + ":" + Uri.EscapeDataString(proxyPassword) + "@"
+                : "";
+            WriteTun2SocksConfig(tunConfigPath, utunName, proxyCredentials);
+
             var psi = new ProcessStartInfo
             {
                 FileName = tunExe,
-                Arguments = $"-device tun://{utunName} -proxy socks5://{(proxyAuthEnabled ? Uri.EscapeDataString(proxyUsername) + ":" + Uri.EscapeDataString(proxyPassword) + "@" : "")}127.0.0.1:{socksPort} -loglevel warn",
+                Arguments = $"-config \"{tunConfigPath}\"",
                 WorkingDirectory = binariesDir,
                 CreateNoWindow = true,
                 UseShellExecute = false,
@@ -812,9 +839,8 @@ public sealed class MacAppController
                 try { tun2socksProcess.Dispose(); } catch { }
                 tun2socksProcess = null;
 
-                string proxyArg = (proxyAuthEnabled ? Uri.EscapeDataString(proxyUsername) + ":" + Uri.EscapeDataString(proxyPassword) + "@" : "") + "127.0.0.1:" + socksPort;
                 string tunLogPath = Path.Combine(appDataDir, "tun2socks.log");
-                string launchCmd = $"nohup \"{tunExe}\" -device tun://{utunName} -proxy socks5://{proxyArg} -loglevel warn </dev/null > \"{tunLogPath}\" 2>&1 &";
+                string launchCmd = $"nohup \"{tunExe}\" -config \"{tunConfigPath}\" </dev/null > \"{tunLogPath}\" 2>&1 &";
 
                 if (!MacProxyManager.RunPrivilegedShell(launchCmd))
                 {
@@ -844,6 +870,23 @@ public sealed class MacAppController
             LogToUi("Ошибка запуска tun2socks: " + ex.Message);
             return false;
         }
+    }
+
+    /// <summary>
+    /// Writes the tun2socks YAML config readable only by this user. tun2socks reads
+    /// it once at startup; it is removed when the tunnel stops.
+    /// </summary>
+    private void WriteTun2SocksConfig(string path, string utunName, string proxyCredentials)
+    {
+        var lines = new[]
+        {
+            $"device: tun://{utunName}",
+            $"proxy: socks5://{proxyCredentials}127.0.0.1:{socksPort}",
+            "loglevel: warn"
+        };
+        File.WriteAllLines(path, lines);
+        if (OperatingSystem.IsMacOS())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     private bool StopTun2Socks()
@@ -876,6 +919,7 @@ public sealed class MacAppController
             proc?.Dispose();
             savedServerIp = null;
             savedDefaultGateway = null;
+            try { File.Delete(Path.Combine(appDataDir, "tun2socks.yaml")); } catch { }
         }
         return restored;
     }
@@ -1533,7 +1577,7 @@ public sealed class MacAppController
 
     private void CleanupRuntimeConfigFiles()
     {
-        foreach (var fileName in new[] { "config.json", "xray_config.json", "hysteria_config.json", "mieru_config.json", "geo_router_config.json" })
+        foreach (var fileName in new[] { "config.json", "xray_config.json", "hysteria_config.json", "mieru_config.json", "geo_router_config.json", "tun2socks.yaml" })
         {
             try
             {
