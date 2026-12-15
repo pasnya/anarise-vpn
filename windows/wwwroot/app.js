@@ -13,6 +13,7 @@ let appState = {
     settings: {
         killSwitch: false,
         autostart: false,
+        minimizeToTray: true,
         autoreconnect: true,
         bypassLan: true,
         socksPort: 20808,
@@ -376,6 +377,12 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('chk-autostart').addEventListener('change', (e) => {
         sendToHost('saveSetting', { name: 'autostart', value: e.target.checked });
     });
+    const chkMinimizeToTray = document.getElementById('chk-minimize-to-tray');
+    if (chkMinimizeToTray) {
+        chkMinimizeToTray.addEventListener('change', (e) => {
+            sendToHost('saveSetting', { name: 'minimizeToTray', value: e.target.checked });
+        });
+    }
     document.getElementById('chk-autoreconnect').addEventListener('change', (e) => {
         sendToHost('saveSetting', { name: 'autoreconnect', value: e.target.checked });
     });
@@ -600,7 +607,7 @@ function updateVpnState(state) {
     switch (state) {
         case 'DISCONNECTED':
             if (label) label.innerText = 'Отключено';
-            if (headline) headline.innerText = 'Защита выключена';
+            if (headline) headline.innerText = 'Отключено';
             if (subline) subline.innerText = 'Интернет работает напрямую';
             setConnectBtnText('Подключиться');
             if (btn) btn.className = 'connect-btn';
@@ -612,7 +619,7 @@ function updateVpnState(state) {
         case 'CONNECTING':
             if (label) label.innerText = 'Подключение...';
             if (headline) headline.innerText = 'Подключаемся...';
-            if (subline) subline.innerText = 'Устанавливаем защищённый туннель';
+            if (subline) subline.innerText = 'Устанавливаем туннель';
             setConnectBtnText('Прервать');
             if (btn) btn.className = 'connect-btn connecting';
             if (sidebarTitle) sidebarTitle.innerText = 'Подключаемся';
@@ -621,7 +628,7 @@ function updateVpnState(state) {
             break;
         case 'CONNECTED':
             if (label) label.innerText = 'Подключено';
-            if (headline) headline.innerText = 'Вы защищены';
+            if (headline) headline.innerText = 'Подключено';
             if (subline) subline.innerText = appState.selectedConfig ? getDisplayLabel(appState.selectedConfig) : 'Туннель активен';
             setConnectBtnText('Отключить');
             if (btn) btn.className = 'connect-btn connected';
@@ -717,6 +724,10 @@ function updateDownloadOverlay() {
 function syncSettingsUi() {
     document.getElementById('chk-kill-switch').checked = appState.settings.killSwitch;
     document.getElementById('chk-autostart').checked = appState.settings.autostart;
+    const chkMinimizeToTray = document.getElementById('chk-minimize-to-tray');
+    if (chkMinimizeToTray) {
+        chkMinimizeToTray.checked = appState.settings.minimizeToTray !== false;
+    }
     document.getElementById('chk-autoreconnect').checked = appState.settings.autoreconnect;
     document.getElementById('chk-bypass-lan').checked = appState.settings.bypassLan;
     document.getElementById('input-socks-port').value = appState.settings.socksPort || 20808;

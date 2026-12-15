@@ -1277,10 +1277,10 @@ body { font-family: 'Manrope', 'Inter', sans-serif; }
 }
 body { color: var(--color-text-primary); background: var(--color-background); font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; }
 .app-container { background: var(--color-background); }
-.screen { padding: 24px 32px; }
+.screen { padding: 14px 28px 20px; }
 #screen-main { grid-template-columns: 220px minmax(0, 1fr); }
 #screen-main > *:not(.variant-sidebar) { padding-left: clamp(20px, 3.5vw, 56px); padding-right: clamp(20px, 3.5vw, 56px); }
-#screen-main > .header { min-height: 68px; background: rgba(245,247,245,.96); border-bottom: 1px solid #E5EBE7; }
+#screen-main > .header { min-height: 46px; margin-bottom: 6px; padding-top: 4px; padding-bottom: 6px; background: rgba(245,247,245,.96); border-bottom: 1px solid #E5EBE7; }
 .variant-sidebar { padding: 24px 16px 20px; gap: 20px; background: #FFFFFF; border-right: 1px solid #E5EBE7; }
 .sidebar-brand { border-bottom: 1px solid #E9EEEA; padding-bottom: 16px; }
 .sidebar-product { color: #267A70; font: 700 14px 'Inter', sans-serif; letter-spacing: .12em; }
@@ -1295,12 +1295,12 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
 
 /* Zen Hero Status Block */
 .zen-hero {
-    margin: 16px 0 10px;
+    margin: 4px 0 6px;
     text-align: center;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
 }
 .zen-status-badge {
     display: inline-flex;
@@ -1359,11 +1359,11 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
     display: flex;
     justify-content: center;
     align-items: center;
-    margin: 22px 0;
+    margin: 10px 0 12px;
 }
 .connect-btn {
-    width: 136px;
-    height: 136px;
+    width: 112px;
+    height: 112px;
     border-radius: 50%;
     background: #FFFFFF;
     border: 2px solid #DEE6E1;
@@ -1647,8 +1647,8 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
 
 /* Connection mode selector: quiet, translucent and spacious. */
 #screen-main > .connection-mode-control {
-    margin: 10px 0 18px;
-    padding: 16px;
+    margin: 6px 0 14px;
+    padding: 12px 14px;
     border: 1px solid rgba(166, 184, 174, 0.34);
     border-radius: 18px;
     background: rgba(255, 255, 255, 0.42);
@@ -1702,7 +1702,7 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
 .mode-option-tooltip {
     position: absolute;
     z-index: 40;
-    top: calc(100% + 8px);
+    bottom: calc(100% + 8px);
     left: 0;
     width: min(280px, calc(100vw - 52px));
     padding: 11px 13px;

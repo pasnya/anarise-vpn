@@ -39,7 +39,10 @@ namespace Anarise
         // Settings
         private bool killSwitch = false;
         private bool autostart = false;
+        private bool minimizeToTray = true;
         private bool autoreconnect = true;
+        private System.Windows.Forms.NotifyIcon? trayIcon;
+        private bool isExplicitExit = false;
         private bool bypassLan = true;
         private int socksPort = 20808;
         private int httpPort = 20809;
@@ -116,9 +119,31 @@ namespace Anarise
 
             // Set up WebView2
             InitializeWebView();
+            InitializeTrayIcon();
+
+            this.StateChanged += (s, e) => {
+                if (minimizeToTray && this.WindowState == WindowState.Minimized)
+                {
+                    this.Hide();
+                }
+            };
 
             // Clean up proxy on app close
             this.Closing += (s, e) => {
+                if (!isExplicitExit && minimizeToTray)
+                {
+                    e.Cancel = true;
+                    this.Hide();
+                    return;
+                }
+
+                if (trayIcon != null)
+                {
+                    trayIcon.Visible = false;
+                    trayIcon.Dispose();
+                    trayIcon = null;
+                }
+
                 StopTun2Socks();
                 StopTunnelCore();
                 CleanupRuntimeConfigFiles();
@@ -130,6 +155,56 @@ namespace Anarise
                 SystemProxyManager.SetLanDnsBlocked(false);
                 SystemProxyManager.SetKillSwitchBlocked(false);
             };
+        }
+
+        private void InitializeTrayIcon()
+        {
+            try
+            {
+                var iconUri = new Uri("pack://application:,,,/Resources/icon.ico", UriKind.RelativeOrAbsolute);
+                var streamInfo = Application.GetResourceStream(iconUri);
+                System.Drawing.Icon? icon = streamInfo != null
+                    ? new System.Drawing.Icon(streamInfo.Stream)
+                    : System.Drawing.SystemIcons.Application;
+
+                var menu = new System.Windows.Forms.ContextMenuStrip();
+                menu.Items.Add("Открыть ANARISE", null, (_, _) => Dispatcher.Invoke(RestoreFromTray));
+                menu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
+                menu.Items.Add("Выход", null, (_, _) => Dispatcher.Invoke(ExitApplication));
+
+                trayIcon = new System.Windows.Forms.NotifyIcon
+                {
+                    Icon = icon,
+                    Text = "ANARISE VPN",
+                    ContextMenuStrip = menu,
+                    Visible = true
+                };
+                trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+                trayIcon.MouseClick += (_, args) =>
+                {
+                    if (args.Button == System.Windows.Forms.MouseButtons.Left)
+                    {
+                        Dispatcher.Invoke(RestoreFromTray);
+                    }
+                };
+            }
+            catch { }
+        }
+
+        private void RestoreFromTray()
+        {
+            this.Show();
+            if (this.WindowState == WindowState.Minimized)
+            {
+                this.WindowState = WindowState.Normal;
+            }
+            this.Activate();
+        }
+
+        private void ExitApplication()
+        {
+            isExplicitExit = true;
+            this.Close();
         }
 
         private void LoadAppIcon()
@@ -1919,6 +1994,7 @@ namespace Anarise
                         if (settings.TryGetValue("currentConfigLink", out var valLink)) currentConfigLink = valLink?.ToString() ?? "";
                         if (settings.TryGetValue("killSwitch", out var valKs) && valKs != null) killSwitch = Convert.ToBoolean(valKs.ToString());
                         if (settings.TryGetValue("autostart", out var valAs) && valAs != null) autostart = Convert.ToBoolean(valAs.ToString());
+                        if (settings.TryGetValue("minimizeToTray", out var valMt) && valMt != null) minimizeToTray = Convert.ToBoolean(valMt.ToString());
                         if (settings.TryGetValue("autoreconnect", out var valAr) && valAr != null) autoreconnect = Convert.ToBoolean(valAr.ToString());
                         if (settings.TryGetValue("bypassLan", out var valBl) && valBl != null) bypassLan = Convert.ToBoolean(valBl.ToString());
                         if (settings.TryGetValue("socksPort", out var valSp) && valSp != null) socksPort = Convert.ToInt32(valSp.ToString());
@@ -1942,6 +2018,7 @@ namespace Anarise
                 ["currentConfigLink"] = currentConfigLink,
                 ["killSwitch"] = killSwitch,
                 ["autostart"] = autostart,
+                ["minimizeToTray"] = minimizeToTray,
                 ["autoreconnect"] = autoreconnect,
                 ["bypassLan"] = bypassLan,
                 ["socksPort"] = socksPort,
@@ -1999,6 +2076,7 @@ namespace Anarise
             {
                 killSwitch = killSwitch,
                 autostart = autostart,
+                minimizeToTray = minimizeToTray,
                 autoreconnect = autoreconnect,
                 bypassLan = bypassLan,
                 socksPort = socksPort,
@@ -2048,6 +2126,9 @@ namespace Anarise
                 case "autostart":
                     autostart = val;
                     SetAutostartRegistry(val);
+                    break;
+                case "minimizeToTray":
+                    minimizeToTray = val;
                     break;
                 case "autoreconnect":
                     autoreconnect = val;
