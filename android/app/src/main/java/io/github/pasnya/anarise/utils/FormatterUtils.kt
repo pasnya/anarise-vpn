@@ -68,9 +68,6 @@ object FormatterUtils {
                 return host
             }
         } catch (e: Exception) {}
-        if (link.length > 30) {
-            return link.take(30) + "..."
-        }
-        return link
+        return "VPN"
     }
 }

@@ -49,7 +49,7 @@ class VyomPermissionActivity : AppCompatActivity() {
     private fun startVpnIfConfigExists() {
         val lastConfig = runCatching { VyomVpnManager.getLastConfig(this) }.getOrNull()
         if (lastConfig != null) {
-            VyomVpnManager.start(this, lastConfig)
+            VyomVpnManager.start(this, lastConfig, intent.getStringArrayListExtra("smart").orEmpty())
         }
     }
 }

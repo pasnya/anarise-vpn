@@ -105,6 +105,11 @@ object SecurePreferences {
         preferences(context).edit().putString(name, encoded).apply()
     }
 
+    fun putEncrypted(context: Context, name: String, value: String) {
+        val encoded = encrypt(value, key())
+        preferences(context).edit().putString(name, encoded).apply()
+    }
+
     fun remove(context: Context, name: String) {
         preferences(context).edit().remove(name).apply()
     }

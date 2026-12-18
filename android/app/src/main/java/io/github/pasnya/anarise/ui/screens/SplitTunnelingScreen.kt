@@ -1,5 +1,7 @@
 package io.github.pasnya.anarise.ui.screens
 
+import io.github.pasnya.anarise.tr
+
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -67,10 +69,10 @@ fun SplitTunnelingScreen(
                     .background(MaterialTheme.colorScheme.background)
             ) {
                 TopAppBar(
-                    title = { Text("Раздельное туннелирование", fontWeight = FontWeight.Bold) },
+                    title = { Text(tr("Раздельное туннелирование", "Split tunneling"), fontWeight = FontWeight.Bold) },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад", tint = MaterialTheme.colorScheme.secondary)
+                            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = tr("Назад", "Back"), tint = MaterialTheme.colorScheme.secondary)
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -81,7 +83,7 @@ fun SplitTunnelingScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Поиск приложений...") },
+                    placeholder = { Text(tr("Поиск приложений...", "Search apps...")) },
                     leadingIcon = { Icon(imageVector = Icons.Default.Search, contentDescription = null) },
                     modifier = Modifier
                         .fillMaxWidth()

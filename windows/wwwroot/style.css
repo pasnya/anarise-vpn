@@ -1362,8 +1362,8 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
     margin: 10px 0 12px;
 }
 .connect-btn {
-    width: 112px;
-    height: 112px;
+    width: 136px;
+    height: 136px;
     border-radius: 50%;
     background: #FFFFFF;
     border: 2px solid #DEE6E1;
@@ -1485,7 +1485,7 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
 /* Action Buttons (Paste & Import) */
 .action-row {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 0.65fr 1.45fr 1fr;
     gap: 10px;
     margin-bottom: 18px;
 }
@@ -1642,11 +1642,11 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
     #screen-main { grid-template-columns: 1fr; }
     .variant-sidebar { display: none; }
     #screen-main > *:not(.variant-sidebar) { padding-left: 18px; padding-right: 18px; }
-    .connect-btn { width: 124px; height: 124px; }
+    .connect-btn { width: 134px; height: 134px; }
 }
 
 /* Connection mode selector: quiet, translucent and spacious. */
-#screen-main > .connection-mode-control {
+#advanced-settings > .connection-mode-control {
     margin: 6px 0 14px;
     padding: 12px 14px;
     border: 1px solid rgba(166, 184, 174, 0.34);
@@ -1727,8 +1727,144 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
     transform: translateY(0);
 }
 @media (max-width: 520px) {
-    #screen-main > .connection-mode-control { padding: 13px; }
+    #advanced-settings > .connection-mode-control { padding: 13px; }
     .connection-mode-heading { align-items: flex-start; flex-direction: column; gap: 4px; }
     .connection-mode-note { text-align: left; }
     .connection-mode-option { padding: 10px; }
 }
+
+.server-options { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.server-options > * { font: 12px Inter,sans-serif; color:#39564b; cursor:pointer; }
+.server-options button, .server-options select {
+    border:1px solid #d5e3db; border-radius:8px; padding:7px 9px; background:white;
+}
+.server-options button[aria-pressed=true] { background:#246f60; color:white; border-color:#246f60; }
+.server-options label { display:flex; align-items:center; gap:5px; padding:5px; }
+.server-options input { accent-color:#246f60; }
+.server-card .favorite { background:none; border:none; font-size:23px; color:#647d72; cursor:pointer; padding:4px; }
+.server-card .favorite[aria-pressed=true] { color:#b3720a; }
+.server-card .quality-score { font: 11px Inter,sans-serif; color:#267265; }
+.server-card .server-info { min-width:0; }
+.server-card .server-meta, .server-card .server-name { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+#screen-main.view-servers > .zen-hero,
+#screen-main.view-servers > .connection-mode-control { display:none; }
+#screen-main .tab-pane.active { height:auto; }
+#screen-main .servers-list { flex-shrink:0; min-height:90px; }
+.server-card { flex-shrink:0; }
+@media(max-width: 740px) {
+    .server-options { gap:4px; }
+    .server-options > * { font-size:11px; }
+    .server-options button, .server-options select { padding:6px 5px; }
+    .server-card { padding:8px; gap:6px; }
+    .server-card .quality-score { font-size:10px; }
+}
+
+/* Dashboard, server browser and settings */
+.screen:not(.active) { visibility:hidden; }
+#screen-main { grid-template-rows:repeat(8,auto); align-content:start; }
+.variant-sidebar { min-height:100vh; height:100vh; }
+.view-dashboard .tab-row, .view-dashboard .tab-content-container,
+.view-dashboard .server-import, .view-dashboard #back-home, .view-dashboard .sidebar-status,
+.view-servers .auto-row, #screen-main:not(.online) .stats-grid,
+#screen-main.online .auto-row, .zen-subline:empty { display:none; }
+#screen-main.view-servers .server-import {
+    display:grid !important; grid-template-columns:1fr 1fr; margin:0; padding-block:10px 0;
+}
+#screen-main .auto-row { margin: 2px 0 12px; }
+#btn-smart { width:100%; color:#267a70; background:#edf5f1; border-color:#c7ded4; }
+#btn-smart:disabled { opacity:.5; cursor:default; }
+#back-home { font-size:24px; color:#267a70; }
+#screen-main.view-servers .tab-row { margin-top:0; }
+#screen-main .zen-hero { gap:5px; }
+#screen-main .connect-button-container { margin:12px 0 18px; }
+#screen-main > .active-server-card { margin:0 clamp(18px,3.5vw,56px) 8px; }
+.settings-tabs { display:flex; flex-shrink:0; gap:4px; background:#e6ede9; border-radius:12px; padding:4px; margin-bottom:14px; }
+.settings-tabs button { flex:1; font:600 13px Inter,sans-serif; background:transparent; color:#51655a; padding:10px 4px; cursor:pointer; border:0; border-radius:9px; }
+.settings-tabs button[aria-pressed=true] { background:white; color:#216b5f; box-shadow:0 1px 4px #19392c18; }
+.settings-list { gap:0; }
+#screen-settings .header { flex-shrink:0; margin-bottom:12px; }
+#advanced-settings .connection-mode-control { margin:0 0 10px; }
+#diagnostics { background:white; border:1px solid #e0eae4; border-radius:12px; padding:14px; margin:10px 0; }
+#diagnostics summary { color:#267a70; cursor:pointer; font-weight:600; }
+#diagnostics .tab-header { margin-top:14px; }
+@media(max-height:450px) {
+    #screen-main .connect-btn { width:132px; height:132px; gap:4px; padding-bottom:6px; }
+    #screen-main .connect-button-container { margin:5px 0 12px; }
+    #screen-main .connect-btn-label { font-size:11px; }
+    #screen-main .active-server-card { padding:9px 14px; }
+    #screen-main .zen-hero { margin-block:2px; }
+    #screen-main .action-btn { height:36px; }
+    .screen#screen-settings { padding:12px 18px; }
+}
+
+#mode-system-proxy-tooltip { left:auto; right:0; }
+#connection-duration-card { color:#316c60; font-size:12px; font-variant-numeric:tabular-nums; }
+#screen-main .exit-ip-card { flex-direction:row; align-items:center; justify-content:space-between; gap:8px; }
+.exit-ip-location { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.exit-ip-header { min-width:0; }
+.ip-address { overflow-wrap:anywhere; }
+#screen-main .stats-grid { padding-inline:0; }
+#screen-main > .stats-grid, #screen-main > .exit-ip-card { margin-inline:clamp(18px,3.5vw,56px); }
+#screen-settings .header { position:sticky; top:-24px; z-index:15; background:#f5f7f5; }
+#diagnostics { scroll-margin-top:64px; }
+@media(max-height:450px) {
+    #screen-settings .header { top:-12px; }
+    #screen-main .exit-ip-card { margin-bottom:0; padding:6px 12px; }
+    #screen-main .stats-grid { margin-block:5px; gap:8px; }
+    #screen-main .stat-card { padding:7px 10px; }
+    #screen-main.online .connect-btn { width:116px; height:116px; }
+    #screen-main.online .power-svg { width:34px; height:34px; }
+    #basic-settings .setting-card { padding:10px 12px; margin-bottom:6px; }
+    #basic-settings .setting-desc { font-size:11px; }
+}
+
+@media(min-height:560px) {
+    #screen-main.view-dashboard .zen-hero { margin-top:clamp(20px, 8vh, 96px); }
+    #screen-main.view-dashboard .connect-btn { width:148px; height:148px; }
+    #screen-main.view-dashboard .connect-button-container { margin:20px 0 28px; }
+}
+@media(min-width:621px) {
+    #screen-main > .header .logo-area { display:none; }
+    #screen-main.view-dashboard > .header { justify-content:flex-end; }
+}
+
+#screen-main .connect-btn { flex-shrink:0; aspect-ratio:1; }
+#screen-main .connect-btn-label { letter-spacing:0; white-space:nowrap; }
+@media(max-height:370px) {
+    #screen-main.view-dashboard .connect-btn { width:124px; height:124px; }
+    #screen-main.view-dashboard .connect-button-container { margin-block:2px 8px; }
+    #screen-main.view-dashboard .zen-hero { margin:0; gap:2px; }
+}
+
+#dialog-import .dialog-card { max-height:92vh; overflow-y:auto; max-width:420px; background:white; color:#25332d; gap:10px; }
+#dialog-import .dialog-card > * { flex-shrink:0; }
+#dialog-import .dialog-input { background:#f5f8f6; color:#25332d; border-color:#cfddd6; }
+.sub-auto, #subscription-list { font-size:12px; line-height:1.6; }
+#subscription-list > div { border-bottom:1px solid #dfebe5; padding-block:6px; overflow-wrap:anywhere; }
+#subscription-list button { margin-right:12px; padding:4px 0; color:#246f60; }
+#subscription-list button:last-child { color:#af4848; }
+.server-ping-area { display:flex; flex-direction:column; gap:4px; align-items:center; }
+.speed-test { font:600 11px Inter,sans-serif; background:#edf5f1; color:#246f60; border:none; border-radius:6px; padding:5px 7px; cursor:pointer; white-space:nowrap; }
+.speed-test:hover { background:#d5ebe1; }
+
+#dialog-import .dialog-card { padding:18px; gap:8px; }
+#dialog-import .dialog-actions { margin-top:2px; }
+#dialog-import .dialog-actions button { height:36px; }
+#dialog-import .dialog-btn.fill-btn { color:white; background:#246f60; }
+#dialog-import .dialog-btn.fill-btn:disabled { background:#d9e8e2; color:#526c63; }
+#dialog-import .dialog-input { padding:10px 12px; }
+#dialog-import .dialog-desc { font-size:12px; }
+
+.server-card { flex-wrap:wrap; }
+.server-card .server-details:not([hidden]) { flex:0 0 100%; display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:6px; border-top:1px solid var(--color-surface-border); }
+.server-card .server-details .server-meta { white-space:normal; overflow-wrap:anywhere; }
+.server-card .speed-test, #cleanup { padding:6px 3px; font-size:12px; cursor:pointer; }
+#server-menu { margin:auto; width:min(390px,92vw); padding:20px; color:var(--color-text); background:white; border:none; border-radius:16px; }
+[data-theme=dark] #server-menu { background:var(--color-surface); color:var(--color-text-primary); }
+#server-menu::backdrop { background:rgba(0,0,0,.42); }
+#server-menu p, #server-menu ol { margin:12px 0; line-height:1.5; font-size:14px; }
+#server-menu h3, #server-menu li { overflow-wrap:anywhere; }
+#server-menu ol { padding-left:24px; max-height:35vh; overflow:auto; }
+#server-menu button { background:#21796e; color:white; display:block; width:100%; margin-top:8px; padding:10px; border:0; border-radius:9px; cursor:pointer; }
+#server-menu button:last-child { background:transparent; color:inherit; }

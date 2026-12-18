@@ -8,6 +8,9 @@ let appState = {
     externalLastAttempt: 0,
     verificationStatuses: {},
     pingResults: {}, // map of link -> latency
+    speeds: {},
+    testingSpeed: null,
+    pingChecked: {},
     pingLoading: {}, // map of link -> boolean
     logs: [],
     settings: {
@@ -35,6 +38,12 @@ let appState = {
         duration: 0
     },
     exitIp: null, // { ip, country, countryCode, city }
+    favorites: new Set(),
+    samples: {},
+    favoritesOnly: false,
+    availableOnly: false,
+    sort: 'default',
+    protocol: '',
     serverSearch: '',
     serverRegion: 'all'
 };
@@ -96,7 +105,7 @@ function updateGeoRuleChoices() {
     choices.forEach(choice => {
         const option = document.createElement('option');
         option.value = choice.value;
-        option.textContent = choice.label;
+        option.textContent = t(choice.label);
         valueSelect.appendChild(option);
     });
     updateGeoRulePreview();
@@ -122,7 +131,7 @@ function renderGeoRulesList() {
     if (entries.length === 0) {
         const empty = document.createElement('span');
         empty.className = 'setting-desc';
-        empty.textContent = 'Пока правил нет.';
+        empty.textContent = t('Пока правил нет.');
         list.appendChild(empty);
         return;
     }
@@ -137,15 +146,15 @@ function renderGeoRulesList() {
         const choices = type === 'geoip' ? GEO_IP_CHOICES : GEO_SITE_CHOICES;
         const choice = choices.find(item => item.value === value);
         const title = document.createElement('span');
-        title.textContent = `${choice?.label || matcher} — ${GEO_ACTION_LABELS[action] || action || 'действие не задано'}`;
+        title.textContent = `${t(choice?.label) || matcher} — ${t(GEO_ACTION_LABELS[action]) || action || t('действие не задано')}`;
         const code = document.createElement('code');
         code.textContent = entry.line;
         summary.append(title, code);
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'geo-rule-remove';
-        remove.title = 'Удалить правило';
-        remove.setAttribute('aria-label', 'Удалить правило');
+        remove.title = t('Удалить правило');
+        remove.setAttribute('aria-label', t('Удалить правило'));
         remove.textContent = '×';
         remove.addEventListener('click', () => {
             const lines = textarea.value.split(/\r?\n/);
@@ -172,11 +181,11 @@ function addGeoRoutingRule() {
     const matcher = rule.split('=')[0].toLowerCase();
     const existing = textarea.value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     if (existing.some(line => line.split('=')[0].toLowerCase() === matcher)) {
-        showToast('Для этой категории правило уже добавлено');
+        showToast(t('Для этой категории правило уже добавлено'));
         return;
     }
     if (existing.filter(line => !line.startsWith('#')).length >= 32) {
-        showToast('Можно добавить не более 32 правил');
+        showToast(t('Можно добавить не более 32 правил'));
         return;
     }
     existing.push(rule);
@@ -200,11 +209,43 @@ if (window.chrome && window.chrome.webview) {
     });
 }
 
+const themeNames = {light:'Светлая', dark:'Тёмная', system:'Как в системе'};
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(theme) {
+    const choice = themeNames[theme] ? theme : 'light';
+    document.getElementById('theme-choice').value = choice;
+    document.documentElement.dataset.theme = choice === 'system' ?
+        (systemTheme.matches ? 'dark' : 'light') : choice;
+}
+systemTheme.addEventListener('change', () => applyTheme(appState.settings.theme));
+
+function previewSettings(profile) {
+    const flag = value => value ? t('вкл') : t('выкл');
+    const rows = [
+        t('Тема · ') + t(themeNames[profile.theme]),
+        t('Блокировка без VPN · ') + flag(profile.killSwitch),
+        t('Автостарт · ') + flag(profile.autostart),
+        t('Автопереподключение · ') + flag(profile.autoreconnect)
+    ];
+    const d = profile.desktop;
+    if (d) {
+        rows.push(t('Режим · ') + (d.mode === 'tun' ? 'TUN' : t('Системный прокси')),
+            'SOCKS5 · ' + d.socksPort + '    HTTP · ' + d.httpPort,
+            t('Защита прокси · ') + flag(d.proxyAuthEnabled), t('Обход LAN · ') + flag(d.bypassLan));
+        if (d.minimizeToTray != null && !document.getElementById('chk-minimize-to-tray').closest('.setting-card').classList.contains('hidden'))
+            rows.push(t('Сворачивать в трей · ') + flag(d.minimizeToTray));
+    }
+    rows.push(t('Геомаршрутизация'), profile.geoRoutingRules || t('Без правил'));
+    document.getElementById('settings-values').textContent = rows.join('\n');
+    document.getElementById('settings-preview').showModal();
+}
+
 function handleHostMessage(msg) {
     console.log("Received from host:", msg);
     switch (msg.action) {
         case 'updateState':
-            updateVpnState(msg.state);
+            updateVpnState(msg.state, msg.reason);
+            if (msg.progress) document.getElementById('zen-status-subline').textContent = hostText(msg.progress);
             break;
         case 'updateStats':
             updateTrafficStats(msg);
@@ -212,10 +253,41 @@ function handleHostMessage(msg) {
         case 'updateExitIp':
             updateExitIpCard(msg.exitIp);
             break;
+        case 'subscriptions':
+            appState.feeds = msg.feeds;
+            renderSubscriptions(msg.feeds);
+            break;
+        case 'cleanupPreview': {
+            const title = msg.duplicates ? t('Дубликаты') : t('Недоступные серверы');
+            serverMenu(title, msg.links.length ? t('Удалить из истории? Серверы подписок могут вернуться при обновлении.') :
+                t('Подходящих серверов нет'), msg.links.length ? [[t('Удалить · ') + msg.links.length, () => sendToHost('confirmCleanup')]] : [], msg.links, () => sendToHost('cancelCleanup'));
+            break;
+        }
+        case 'speedResult':
+            appState.testingSpeed = null;
+            if (msg.mbps > 0) {
+                appState.speeds[msg.link] = msg.mbps;
+
+            } else {
+                delete appState.speeds[msg.link];
+                showToast(probeHint(msg.error) || t('Не удалось измерить скорость'));
+            }
+            renderLists();
+            break;
+        case 'library':
+            appState.favorites = new Set(msg.favorites);
+            appState.samples = { ...appState.samples, ...msg.samples };
+            renderLists();
+            break;
+        case 'quality':
+            appState.samples[msg.link] = msg.sample;
+            renderLists();
+            break;
         case 'updateHistory':
+            sendToHost('getLibrary');
             appState.configHistory = msg.history || [];
             renderServersList();
-            if (appState.configHistory.length === 0) {
+            if (appState.configHistory.length === 0 && !appState.favoritesOnly) {
                 activateTab('tab-external');
             }
             break;
@@ -224,22 +296,23 @@ function handleHostMessage(msg) {
             updateActiveServerDisplay();
             break;
         case 'updatePing':
+            appState.pingChecked[msg.link] = Date.now();
             appState.pingResults[msg.link] = msg.latency;
             appState.verificationStatuses[msg.link] = msg.verificationStatus || '';
             appState.pingLoading[msg.link] = false;
-            updateServerPingBadge(msg.link, msg.latency, false);
+            renderLists();
             break;
         case 'updatePingLoading':
             appState.pingLoading[msg.link] = msg.loading;
-            updateServerPingBadge(msg.link, null, msg.loading);
+            renderLists();
             break;
         case 'updateExternalConfigs':
             appState.externalConfigs = msg.configs || [];
             if (msg.checkedAt) appState.externalCheckedAt = Date.parse(msg.checkedAt);
-            renderExternalConfigs();
+            renderLists();
             break;
         case 'updateExternalStatus':
-            document.getElementById('external-status').innerText = msg.statusText;
+            document.getElementById('external-status').innerText = hostText(appState.scanStatus = msg.statusText);
             break;
         case 'updateExternalScanning':
             const cancelBtn = document.getElementById('btn-cancel-external');
@@ -259,7 +332,15 @@ function handleHostMessage(msg) {
             appState.downloadProgress = msg.progress;
             updateDownloadOverlay();
             break;
+        case 'settingsPreview':
+            previewSettings(msg.profile);
+            break;
         case 'updateSettings':
+            if (msg.settings.theme) applyTheme(msg.settings.theme);
+            if ('autostart' in msg.settings) {
+                document.getElementById('chk-minimize-to-tray').closest('.setting-card')
+                    .classList.toggle('hidden', !('minimizeToTray' in msg.settings));
+            }
             appState.settings = { ...appState.settings, ...msg.settings };
             syncSettingsUi();
             break;
@@ -270,13 +351,13 @@ function handleHostMessage(msg) {
             showUpdateDialog(msg.version, msg.url, msg.sha256);
             break;
         case 'updateInstallProgress':
-            updateInstallStatus(msg.message || 'Подготовка обновления…', true);
+            updateInstallStatus(hostText(msg.message) || t('Подготовка обновления…'), true);
             break;
         case 'updateInstallFailed':
-            updateInstallStatus(msg.message || 'Не удалось установить обновление. Попробуйте ещё раз.', false, true);
+            updateInstallStatus(hostText(msg.message) || t('Не удалось установить обновление. Попробуйте ещё раз.'), false, true);
             break;
         case 'updateInstallStarting':
-            updateInstallStatus(msg.message || 'Приложение перезапустится после установки.', true);
+            updateInstallStatus(hostText(msg.message) || t('Приложение перезапустится после установки.'), true);
             break;
     }
 }
@@ -289,6 +370,33 @@ const screens = {
 
 // --- INITIALIZATION ---
 document.addEventListener('DOMContentLoaded', () => {
+    setupLanguage();
+    document.querySelectorAll('[data-settings]').forEach(button => {
+        button.onclick = () => showSettingsSection(button.dataset.settings);
+    });
+    document.getElementById('back-home').onclick = () => setMainView('dashboard');
+    document.getElementById('error-logs').onclick = () => {
+        switchScreen('settings');
+        showSettingsSection('advanced');
+        const logs = document.getElementById('diagnostics');
+        logs.open = true;
+        logs.scrollIntoView({block:'start'});
+        document.getElementById('logs-view').scrollTop = document.getElementById('logs-view').scrollHeight;
+    };
+    document.getElementById('theme-choice').onchange = e => {
+        appState.settings.theme = e.target.value;
+        applyTheme(e.target.value);
+        sendToHost('setTheme', {theme:e.target.value});
+    };
+    const preview = document.getElementById('settings-preview');
+    document.getElementById('import-settings').onclick = () => {
+        if (['CONNECTED','CONNECTING'].includes(appState.vpnState)) return showToast(t('Перед импортом отключите VPN'));
+        sendToHost('importSettings');
+    };
+    document.getElementById('export-settings').onclick = () => sendToHost('exportSettings');
+    document.getElementById('apply-settings').onclick = () => { preview.close(); sendToHost('applySettings'); };
+    document.getElementById('cancel-settings').onclick = () => { preview.close(); sendToHost('cancelSettings'); };
+    preview.oncancel = () => sendToHost('cancelSettings');
     // Navigations
     document.getElementById('btn-settings').addEventListener('click', () => switchScreen('settings'));
     document.getElementById('btn-settings-back').addEventListener('click', () => switchScreen('main'));
@@ -308,16 +416,25 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     });
 
+    document.getElementById('favorites-only').addEventListener('click', e => {
+        appState.favoritesOnly = !appState.favoritesOnly;
+        e.currentTarget.setAttribute('aria-pressed', String(appState.favoritesOnly));
+        if (appState.favoritesOnly) activateTab('tab-servers');
+        renderLists();
+    });
+    document.getElementById('server-sort').onchange = e => { appState.sort = e.target.value; renderLists(); };
+    document.getElementById('server-protocol').onchange = e => { appState.protocol = e.target.value; renderLists(); };
+    document.getElementById('available-only').onchange = e => { appState.availableOnly = e.target.checked; renderLists(); };
     document.getElementById('server-search-input').addEventListener('input', (e) => {
         appState.serverSearch = e.target.value.trim().toLowerCase();
-        renderServersList();
+        renderLists();
     });
     document.querySelectorAll('.region-filter').forEach(btn => {
         btn.addEventListener('click', () => {
             appState.serverRegion = btn.dataset.region;
             document.querySelectorAll('.region-filter').forEach(item => item.classList.remove('active'));
             btn.classList.add('active');
-            renderServersList();
+            renderLists();
         });
     });
 
@@ -325,16 +442,30 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('btn-paste').addEventListener('click', () => sendToHost('pasteFromClipboard'));
     document.getElementById('btn-import-sub').addEventListener('click', openImportDialog);
     const cardActiveServer = document.getElementById('card-active-server');
-    if (cardActiveServer) {
-        cardActiveServer.addEventListener('click', () => {
-            const serversTab = document.querySelector('.tab-btn[data-tab="tab-servers"]');
-            if (serversTab) serversTab.click();
-        });
-    }
+    cardActiveServer.onclick = () => {
+        setMainView('servers');
+        activateTab('tab-servers');
+    };
+    cardActiveServer.onkeydown = e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            cardActiveServer.click();
+        }
+    };
+    document.getElementById('btn-smart').addEventListener('click', () => {
+        if (appState.configHistory.length) sendToHost('smartConnect');
+        else document.getElementById('card-active-server').click();
+    });
     document.getElementById('btn-connect').addEventListener('click', toggleConnection);
 
     // Refresh buttons
-    document.getElementById('btn-refresh-pings').addEventListener('click', () => sendToHost('checkAllPings'));
+    document.getElementById('cleanup').onclick = () => serverMenu(t('Очистка истории'),
+        t('Выбранный сервер и избранное останутся. Для удаления недоступных нужны две неудачные проверки сети за 15 минут.'),
+        [[t('Дубликаты'), () => sendToHost('findDuplicates')], [t('Недоступные серверы'), () => sendToHost('findUnavailable')]]);
+    document.getElementById('btn-refresh-pings').addEventListener('click', () => {
+        if (!appState.favoritesOnly) sendToHost('checkAllPings');
+        else appState.favorites.forEach(link => sendToHost('checkServerPing', {link}));
+    });
     document.getElementById('btn-refresh-external').addEventListener('click', () => requestExternalRefresh(true));
     const cancelExternalBtn = document.getElementById('btn-cancel-external');
     if (cancelExternalBtn) {
@@ -365,7 +496,8 @@ document.addEventListener('DOMContentLoaded', () => {
     dialogImportBtn.addEventListener('click', () => {
         const url = dialogInput.value.trim();
         if (url) {
-            sendToHost('importSubscription', { url });
+            sendToHost('importSubscription', { url, enabled: document.getElementById('sub-auto').checked });
+            dialogInput.value = '';
             closeImportDialog();
         }
     });
@@ -442,7 +574,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // --- SCREEN SWITCHING ---
+function showSettingsSection(section) {
+    document.querySelectorAll('[data-settings]').forEach(button => {
+        button.setAttribute('aria-pressed', String(button.dataset.settings === section));
+    });
+    document.getElementById('basic-settings').classList.toggle('hidden', section !== 'basic');
+    document.getElementById('advanced-settings').classList.toggle('hidden', section !== 'advanced');
+    if (section === 'basic') document.getElementById('diagnostics').open = false;
+    screens.settings.scrollTop = 0;
+}
+
 function switchScreen(screenName) {
+    if (screenName === 'settings') showSettingsSection('basic');
     Object.keys(screens).forEach(key => {
         if (key === screenName) {
             screens[key].classList.add('active');
@@ -456,11 +599,12 @@ function switchScreen(screenName) {
 function setMainView(viewName) {
     const mainScreen = document.getElementById('screen-main');
     if (!mainScreen) return;
-    mainScreen.classList.remove('view-dashboard', 'view-servers', 'view-diagnostics');
+    mainScreen.scrollTop = 0;
+    document.querySelectorAll('[data-nav-view]').forEach(item =>
+        item.classList.toggle('active', item.dataset.navView === viewName));
+    mainScreen.classList.remove('view-dashboard', 'view-servers');
     if (viewName === 'servers') {
         mainScreen.classList.add('view-servers');
-    } else if (viewName === 'diagnostics') {
-        mainScreen.classList.add('view-diagnostics');
     } else {
         mainScreen.classList.add('view-dashboard');
     }
@@ -474,20 +618,12 @@ function switchTab(clickedBtn, tabId) {
     clickedBtn.classList.add('active');
     document.getElementById(tabId).classList.add('active');
 
-    // Sync sidebar state when bottom tabs are clicked
-    if (tabId === 'tab-logs') {
-        document.querySelectorAll('.sidebar-nav-item').forEach(item => {
-            item.classList.toggle('active', item.dataset.navView === 'diagnostics');
-        });
-    } else if (tabId === 'tab-servers' || tabId === 'tab-external') {
-        const currentActive = document.querySelector('.sidebar-nav-item.active');
-        if (currentActive && currentActive.dataset.navView === 'diagnostics') {
-            document.querySelectorAll('.sidebar-nav-item').forEach(item => {
-                item.classList.toggle('active', item.dataset.navView === 'servers');
-            });
-        }
+    document.getElementById(tabId).prepend(document.querySelector('.explorer-toolbar'));
+    if (tabId === 'tab-external') {
+        appState.favoritesOnly = false;
+        document.getElementById('favorites-only').setAttribute('aria-pressed', 'false');
     }
-
+    renderLists();
     // Trigger actions when entering specific tabs
     if (tabId === 'tab-external') requestExternalRefresh();
 }
@@ -500,8 +636,14 @@ function requestExternalRefresh(force = false) {
 }
 
 setInterval(() => {
+    for (const [link, time] of Object.entries(appState.pingChecked)) {
+        if (Date.now() - time < 15 * 60 * 1000) continue;
+        delete appState.pingChecked[link];
+        delete appState.pingResults[link];
+        appState.verificationStatuses[link] = 'Проверка устарела';
+    }
+    renderLists();
     if (document.getElementById('tab-external')?.classList.contains('active')) {
-        renderExternalConfigs();
         requestExternalRefresh();
     }
 }, 60 * 1000);
@@ -514,8 +656,30 @@ function activateTab(tabId) {
 }
 
 // --- DIALOGS ---
+function renderSubscriptions(feeds) {
+    const list = document.getElementById('subscription-list');
+    list.replaceChildren();
+    for (const [index, feed] of feeds.entries()) {
+        const row = document.createElement('div');
+        const text = document.createElement('div');
+        text.textContent = (index + 1) + '. ' + feed.host + ' · ' + feed.count + t(' серверов · ') +
+            new Date(feed.updated).toLocaleString(language) + (feed.failed ? t(' · Ошибка обновления') : '');
+        row.appendChild(text);
+        for (const [label,action] of [[t('Обновить'),'refreshSubscription'],
+            [feed.enabled ? t('Авто: вкл') : t('Авто: выкл'),'toggleSubscription'], [t('Удалить'),'forgetSubscription']]) {
+            const button = document.createElement('button');
+            button.className = 'text-link-btn';
+            button.textContent = label;
+            button.onclick = () => sendToHost(action, {id:feed.id});
+            row.appendChild(button);
+        }
+        list.appendChild(row);
+    }
+}
+
 function openImportDialog() {
     const dialog = document.getElementById('dialog-overlay-import') || document.getElementById('dialog-import');
+    document.getElementById('sub-auto').checked = true;
     dialog.classList.remove('hidden');
     const input = document.getElementById('input-sub-url');
     input.value = '';
@@ -539,8 +703,8 @@ function showUpdateDialog(version, url, sha256) {
     appState.pendingUpdateSha256 = sha256 || null;
     const dialog = document.getElementById('dialog-update');
     if (dialog) {
-        document.getElementById('update-dialog-text').innerText = `Доступна новая версия приложения: v${version}. Скачать и установить её сейчас?`;
-        updateInstallStatus(`Доступна новая версия приложения: v${version}. Скачать и установить её сейчас?`, false);
+        document.getElementById('update-dialog-text').innerText = language === "en" ? `Version v${version} is available. Download and install now?` : `Доступна новая версия приложения: v${version}. Скачать и установить её сейчас?`;
+        updateInstallStatus(document.getElementById('update-dialog-text').innerText, false);
         
         const downloadBtn = document.getElementById('btn-update-download');
         const newDownloadBtn = downloadBtn.cloneNode(true);
@@ -548,8 +712,8 @@ function showUpdateDialog(version, url, sha256) {
         
         newDownloadBtn.addEventListener('click', () => {
             newDownloadBtn.disabled = true;
-            newDownloadBtn.innerText = 'Подготовка…';
-            updateInstallStatus('Подключение к серверу обновлений…', true);
+            newDownloadBtn.innerText = t('Подготовка…');
+            updateInstallStatus(t('Подключение к серверу обновлений…'), true);
             sendToHost('installUpdate', { url, version, sha256: appState.pendingUpdateSha256 });
         });
         
@@ -563,7 +727,7 @@ function updateInstallStatus(message, inProgress, allowRetry = false) {
     if (text) text.innerText = message;
     if (button) {
         button.disabled = inProgress;
-        button.innerText = inProgress ? 'Установка…' : allowRetry ? 'Повторить' : 'Скачать и установить';
+        button.innerText = inProgress ? t('Установка…') : allowRetry ? t('Повторить') : t('Скачать и установить');
     }
     const cancelButton = document.getElementById('btn-update-cancel');
     if (cancelButton) cancelButton.disabled = inProgress;
@@ -574,6 +738,10 @@ function toggleConnection() {
     if (appState.vpnState === 'CONNECTED' || appState.vpnState === 'CONNECTING') {
         sendToHost('disconnect');
     } else if (appState.vpnState === 'DISCONNECTED' || appState.vpnState === 'ERROR') {
+        if (!appState.selectedConfig) {
+            document.getElementById('card-active-server').click();
+            return;
+        }
         sendToHost('connect');
     }
 }
@@ -589,8 +757,12 @@ function setConnectBtnText(text) {
     }
 }
 
-function updateVpnState(state) {
+function updateVpnState(state, reason) {
+    appState.reason = reason;
     appState.vpnState = state;
+    document.getElementById('error-logs').classList.toggle('hidden', state !== 'ERROR');
+    screens.main.classList.toggle('online', state === 'CONNECTED');
+    document.getElementById('btn-smart').disabled = state === 'CONNECTED' || state === 'CONNECTING';
     updateConnectionModeUi();
     const label = document.getElementById('status-label');
     const btn = document.getElementById('btn-connect');
@@ -606,46 +778,53 @@ function updateVpnState(state) {
     
     switch (state) {
         case 'DISCONNECTED':
-            if (label) label.innerText = 'Отключено';
-            if (headline) headline.innerText = 'Отключено';
-            if (subline) subline.innerText = 'Интернет работает напрямую';
-            setConnectBtnText('Подключиться');
+            if (label) label.innerText = t('Отключено');
+            if (headline) headline.innerText = t('Отключено');
+            if (subline) subline.innerText = t('Интернет работает напрямую');
+            setConnectBtnText(t('Подключиться'));
             if (btn) btn.className = 'connect-btn';
             hideStatsContainerDetails();
-            if (sidebarTitle) sidebarTitle.innerText = 'Соединение выключено';
-            if (sidebarSubtitle) sidebarSubtitle.innerText = 'Интернет работает напрямую';
+            if (sidebarTitle) sidebarTitle.innerText = t('Соединение выключено');
+            if (sidebarSubtitle) sidebarSubtitle.innerText = t('Интернет работает напрямую');
             if (sidebarDot) sidebarDot.className = 'sidebar-status-dot';
             break;
         case 'CONNECTING':
-            if (label) label.innerText = 'Подключение...';
-            if (headline) headline.innerText = 'Подключаемся...';
-            if (subline) subline.innerText = 'Устанавливаем туннель';
-            setConnectBtnText('Прервать');
+            if (label) label.innerText = t('Подключение...');
+            if (headline) headline.innerText = t('Подключаемся...');
+            if (subline) subline.innerText = t('Устанавливаем туннель');
+            setConnectBtnText(t('Прервать'));
             if (btn) btn.className = 'connect-btn connecting';
-            if (sidebarTitle) sidebarTitle.innerText = 'Подключаемся';
-            if (sidebarSubtitle) sidebarSubtitle.innerText = 'Устанавливаем соединение';
+            if (sidebarTitle) sidebarTitle.innerText = t('Подключаемся');
+            if (sidebarSubtitle) sidebarSubtitle.innerText = t('Устанавливаем соединение');
             if (sidebarDot) sidebarDot.className = 'sidebar-status-dot connecting';
             break;
         case 'CONNECTED':
-            if (label) label.innerText = 'Подключено';
-            if (headline) headline.innerText = 'Подключено';
-            if (subline) subline.innerText = appState.selectedConfig ? getDisplayLabel(appState.selectedConfig) : 'Туннель активен';
-            setConnectBtnText('Отключить');
+            if (label) label.innerText = t('Подключено');
+            if (headline) headline.innerText = t('Подключено');
+            if (subline) subline.innerText = '';
+            setConnectBtnText(t('Отключить'));
             if (btn) btn.className = 'connect-btn connected';
             showStatsContainerDetails();
-            if (sidebarTitle) sidebarTitle.innerText = 'Соединение включено';
-            if (sidebarSubtitle) sidebarSubtitle.innerText = 'Туннель работает';
+            if (sidebarTitle) sidebarTitle.innerText = t('Соединение включено');
+            if (sidebarSubtitle) sidebarSubtitle.innerText = t('Туннель работает');
             if (sidebarDot) sidebarDot.className = 'sidebar-status-dot connected';
             break;
         case 'ERROR':
-            if (label) label.innerText = 'Ошибка';
-            if (headline) headline.innerText = 'Не удалось подключиться';
-            if (subline) subline.innerText = 'Попробуйте другой сервер';
-            setConnectBtnText('Подключиться');
+            if (label) label.innerText = t('Ошибка');
+            if (headline) headline.innerText = t('Не удалось подключиться');
+            if (subline) subline.innerText = t(({
+                ports: 'Закройте другие прокси или смените порты в настройках.',
+                config: 'Ссылка повреждена. Импортируйте её заново.',
+                rules: 'Проверьте правила маршрутизации в настройках.',
+                module: 'Обновите приложение и перезапустите его.',
+                dns: 'Адрес не найден. Проверьте интернет и ссылку.',
+                tunnel: 'Закройте другие VPN и проверьте разрешения.'
+            })[reason] || 'Проверьте интернет или смените сервер');
+            setConnectBtnText(t('Подключиться'));
             if (btn) btn.className = 'connect-btn error';
             hideStatsContainerDetails();
-            if (sidebarTitle) sidebarTitle.innerText = 'Не удалось подключиться';
-            if (sidebarSubtitle) sidebarSubtitle.innerText = 'Откройте диагностику';
+            if (sidebarTitle) sidebarTitle.innerText = t('Не удалось подключиться');
+            if (sidebarSubtitle) sidebarSubtitle.innerText = t('Откройте диагностику');
             if (sidebarDot) sidebarDot.className = 'sidebar-status-dot error';
             break;
     }
@@ -667,15 +846,11 @@ function hideStatsContainerDetails() {
 // --- ACTIVE SERVER DISPLAY ---
 function updateActiveServerDisplay() {
     const label = document.getElementById('active-server-name');
-    const subline = document.getElementById('zen-status-subline');
     if (appState.selectedConfig) {
         const text = getDisplayLabel(appState.selectedConfig);
         if (label) label.innerText = text;
-        if (appState.vpnState === 'CONNECTED' && subline) {
-            subline.innerText = text;
-        }
     } else {
-        if (label) label.innerText = 'Сервер не выбран';
+        if (label) label.innerText = t('Сервер не выбран');
     }
     // Re-render server list to highlight active configuration
     renderServersList();
@@ -684,14 +859,14 @@ function updateActiveServerDisplay() {
 // --- EXIT IP CARD ---
 function updateExitIpCard(info) {
     const card = document.getElementById('exit-ip-card');
-    if (info) {
+    if (info && appState.vpnState === 'CONNECTED') {
         card.classList.remove('hidden');
-        document.getElementById('exit-ip-addr').innerText = info.ip || '127.0.0.1';
+        document.getElementById('exit-ip-addr').innerText = info.ip || t('IP не определён');
         
         const flag = getFlagEmoji(info.countryCode);
         document.getElementById('exit-ip-flag').innerText = flag;
         
-        let locText = info.country || 'Unknown Country';
+        let locText = info.country || t('Страна не определена');
         if (info.city) locText += `, ${info.city}`;
         document.getElementById('exit-ip-loc').innerText = locText;
     } else {
@@ -743,7 +918,7 @@ function syncSettingsUi() {
 
 function selectConnectionMode(mode) {
     if (appState.vpnState === 'CONNECTED' || appState.vpnState === 'CONNECTING') {
-        showToast('Отключите VPN, чтобы сменить режим');
+        showToast(t('Отключите VPN, чтобы сменить режим'));
         return;
     }
     const vpnMode = mode === 'tun';
@@ -765,56 +940,78 @@ function updateConnectionModeUi() {
 
     const busy = appState.vpnState === 'CONNECTED' || appState.vpnState === 'CONNECTING';
     const tunSelected = appState.settings.vpnMode === true;
+    document.getElementById('active-mode').textContent = tunSelected ? 'TUN' : t('Системный прокси');
     tunButton.setAttribute('aria-pressed', String(tunSelected));
     proxyButton.setAttribute('aria-pressed', String(!tunSelected));
     tunButton.disabled = busy;
     proxyButton.disabled = busy;
     if (note) note.innerText = busy
-        ? 'Отключите VPN, чтобы сменить режим'
-        : 'Выбор применяется при следующем подключении';
+        ? t('Отключите VPN, чтобы сменить режим')
+        : t('Выбор применяется при следующем подключении');
 }
 
 // --- RENDER LISTS ---
-function renderServersList() {
-    const list = document.getElementById('servers-list');
-    list.innerHTML = '';
-
-    if (appState.configHistory.length === 0) {
-        list.innerHTML = '<div class="empty-state">Список серверов пуст</div>';
-        return;
-    }
-
-    const filtered = appState.configHistory.filter(link => matchesServerFilter(link));
-    document.getElementById('server-count').innerText = filtered.length;
-
-    if (filtered.length === 0) {
-        list.innerHTML = '<div class="empty-state">По выбранному фильтру серверы не найдены</div>';
-        return;
-    }
-
-    filtered.forEach(link => {
-        const isSelected = (link.trim() === appState.selectedConfig.trim());
-        const ping = appState.pingResults[link];
-        const loading = appState.pingLoading[link] === true;
-
-        const card = createServerCard(link, isSelected, ping, loading, true, appState.verificationStatuses[link]);
-        list.appendChild(card);
-    });
+function rating(link, ping) {
+    const sample = appState.samples[link];
+    const total = sample ? sample.Success + sample.Failure : 0;
+    if (total) return { score: Math.round(100 * sample.Success / total), total };
+    return ping >= 0 ? { score: 100, total: 1 } : { score: -1, total: 0 };
 }
 
-function matchesServerFilter(link) {
-    const haystack = `${getDisplayLabel(link)} ${getProtocolHost(link)} ${link}`.toLowerCase();
-    if (appState.serverSearch && !haystack.includes(appState.serverSearch)) return false;
-    if (appState.serverRegion === 'all') return true;
-    const region = getRegionForServer(link);
-    return region === appState.serverRegion;
+function protocolOf(link) {
+    const scheme = link.split(':', 1)[0].toLowerCase();
+    return ({ hy2:'hysteria2', mierus:'mieru', 'naive+https':'naive', 'naive+quic':'naive' })[scheme] || scheme;
+}
+
+function selectRows(rows) {
+    const result = rows.filter(({link, ping}) => {
+        if (appState.availableOnly && !(ping >= 0)) return false;
+        if (appState.protocol && protocolOf(link) !== appState.protocol.toLowerCase()) return false;
+        if (appState.serverSearch && ![getDisplayLabel(link), getProtocolHost(link)].join(' ').toLowerCase().includes(appState.serverSearch)) return false;
+        return appState.serverRegion === 'all' || getRegionForServer(link) === appState.serverRegion;
+    });
+    const latency = row => row.ping >= 0 ? row.ping : Infinity;
+    if (appState.sort === 'name') result.sort((a,b) => getDisplayLabel(a.link).localeCompare(getDisplayLabel(b.link), 'ru'));
+    if (appState.sort === 'speed') result.sort((a,b) => (appState.speeds[b.link] || 0) - (appState.speeds[a.link] || 0));
+    if (appState.sort === 'ping') result.sort((a,b) => latency(a) - latency(b));
+    if (appState.sort === 'quality') result.sort((a,b) => {
+        const x = rating(a.link,a.ping), y = rating(b.link,b.ping);
+        return y.score - x.score || y.total - x.total || latency(a) - latency(b);
+    });
+    return result;
+}
+
+function renderLists() {
+    renderServersList();
+    renderExternalConfigs();
+}
+
+function renderServersList() {
+    const list = document.getElementById('servers-list');
+    list.replaceChildren();
+    const links = appState.favoritesOnly ? [...appState.favorites] : appState.configHistory;
+    const external = new Map(appState.externalConfigs.filter(item => !item.verifiedAt ||
+        Date.now() - Date.parse(item.verifiedAt) < 15 * 60 * 1000).map(item => [item.link, item]));
+    const rows = selectRows(links.map(link => ({link, ping: appState.pingResults[link] ?? external.get(link)?.latency})));
+    document.getElementById('server-count').innerText = rows.length;
+    document.querySelector('#tab-servers h3').textContent = (appState.favoritesOnly ? t('Избранное') : t('Ваши серверы')) + ' · ' + rows.length;
+    if (!rows.length) {
+        list.innerHTML = '<div class="empty-state"></div>';
+        list.firstChild.textContent = links.length ? t('По фильтру серверы не найдены') :
+            appState.favoritesOnly ? t('Нажмите ☆ рядом с сервером, чтобы сохранить его') : t('Список серверов пуст');
+    }
+    for (const {link, ping} of rows) {
+        list.appendChild(createServerCard(link, link === appState.selectedConfig, ping,
+            !!appState.pingLoading[link], !appState.favoritesOnly, appState.verificationStatuses[link] || external.get(link)?.verificationStatus));
+    }
 }
 
 function getRegionForServer(link) {
     const value = `${getDisplayLabel(link)} ${getProtocolHost(link)}`.toLowerCase();
-    if (/tokyo|singapore|seoul|japan|asia|hong kong|india/.test(value)) return 'asia';
-    if (/new york|los angeles|chicago|canada|america|us |usa|miami/.test(value)) return 'america';
-    return 'europe';
+    if (/tokyo|singapore|seoul|japan|asia|hong kong|india|токио|сингапур|сеул|япони|инди|гонконг/.test(value)) return 'asia';
+    if (/new york|los angeles|chicago|canada|america|usa|miami|сша|канад|америк|нью-йорк/.test(value)) return 'america';
+    if (/amsterdam|frankfurt|germany|london|paris|europe|netherlands|finland|sweden|poland|германи|нидерланд|франци|финлянди|польш|европ|амстердам|лондон|париж/.test(value)) return 'europe';
+    return 'unknown';
 }
 
 function renderExternalConfigs() {
@@ -822,19 +1019,61 @@ function renderExternalConfigs() {
     list.innerHTML = '';
 
     if (appState.externalConfigs.length === 0) {
-        list.innerHTML = '<div class="empty-state">Нет доступных серверов</div>';
+        list.innerHTML = '<div class="empty-state">' + t('Нет доступных серверов') + '</div>';
         return;
     }
 
-    appState.externalConfigs.forEach(item => {
-        const link = item.link;
-        const ping = item.latency;
-        const isSelected = (link.trim() === appState.selectedConfig.trim());
-
+    const rows = selectRows(appState.externalConfigs.map(item => {
         const stale = item.verifiedAt && Date.now() - Date.parse(item.verifiedAt) >= 15 * 60 * 1000;
-        const card = createServerCard(link, isSelected, stale ? undefined : ping, false, false, stale ? 'Проверка устарела' : item.verificationStatus);
-        list.appendChild(card);
-    });
+        return { link: item.link, ping: appState.pingResults[item.link] ?? (stale ? undefined : item.latency),
+            status: appState.verificationStatuses[item.link] || (stale ? t('Проверка устарела') : item.verificationStatus) };
+    }));
+    if (!rows.length) list.innerHTML = '<div class="empty-state">' + t('По фильтру серверы не найдены') + '</div>';
+    for (const row of rows) {
+        list.appendChild(createServerCard(row.link, row.link === appState.selectedConfig,
+            row.ping, !!appState.pingLoading[row.link], false, row.status));
+    }
+}
+
+const expandedServers = new Set();
+
+function serverMenu(title, description, actions, rows = [], cancel = () => {}) {
+    const menu = document.getElementById('server-menu');
+    menu.replaceChildren();
+    const add = (tag, text) => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        menu.append(el);
+        return el;
+    };
+    add('h3', title);
+    add('p', description);
+    if (rows.length) {
+        const list = add('ol', '');
+        for (const link of rows) {
+            const item = document.createElement('li');
+            item.textContent = getDisplayLabel(link);
+            list.append(item);
+        }
+    }
+    for (const [label, fn] of actions) {
+        add('button', label).onclick = () => { menu.close(); fn(); };
+    }
+    menu.oncancel = cancel;
+    add('button', t('Отмена')).onclick = () => { menu.close(); cancel(); };
+    menu.showModal();
+}
+
+function probeHint(status) {
+    return ({
+        'Ошибка конфигурации': t('Ссылка повреждена. Импортируйте её заново.'),
+        'Не установлен VPN-модуль': t('Не хватает файлов VPN. Переустановите приложение.'),
+        'Ошибка запуска VPN-модуля': t('Не удалось запустить VPN. Закройте другие VPN и повторите попытку.'),
+        'Проверка недоступна при активном VPN': t('Отключите VPN и повторите проверку.'),
+        'Таймаут проверки': t('Сервер не ответил вовремя. Повторите проверку или смените сервер.'),
+        'Трафик не подтверждён': t('Проверьте интернет и повторите проверку.'),
+        'Неверный ответ тестового сайта': t('Проверочный сайт недоступен. Попробуйте позже.')
+    })[status] || t(status);
 }
 
 function createServerCard(link, isSelected, ping, loading, showDelete = true, verificationStatus = '') {
@@ -863,6 +1102,7 @@ function createServerCard(link, isSelected, ping, loading, showDelete = true, ve
             return; // Already connected/connecting to this server, do nothing
         }
 
+        setMainView('dashboard');
         sendToHost('selectConfig', { link });
         if (appState.vpnState === 'CONNECTED' || appState.vpnState === 'CONNECTING') {
             sendToHost('disconnect');
@@ -874,15 +1114,18 @@ function createServerCard(link, isSelected, ping, loading, showDelete = true, ve
         }
     });
 
-    // Server Icon SVG
-    const iconDiv = document.createElement('div');
-    iconDiv.className = 'server-icon';
-    iconDiv.innerHTML = `
-        <svg viewBox="0 0 24 24" width="20" height="20">
-            <path fill="currentColor" d="M19,15c-1.66,0-3-1.34-3-3s1.34-3,3-3s3,1.34,3,3S20.66,15,19,15z M12,11c-0.55,0-1,0.45-1,1s0.45,1,1,1s1-0.45,1-1 S12.55,11,12,11z M5,12c0-0.55-0.45-1-1-1s-1,0.45-1,1s0.45,1,1,1S5,12.55,5,12z M12,2C6.48,2,2,6.48,2,12s4.48,10,10,10 s10-4.48,10-10S17.52,2,12,2z M12,20c-4.41,0-8-3.59-8-8s3.59-8,8-8s8,3.59,8,8S16.41,20,12,20z"/>
-        </svg>
-    `;
-    card.appendChild(iconDiv);
+    const star = document.createElement('button');
+    const saved = appState.favorites.has(link);
+    star.className = 'favorite';
+    star.textContent = saved ? '★' : '☆';
+    star.title = saved ? t('Убрать из избранного') : t('В избранное');
+    star.setAttribute('aria-label', star.title);
+    star.setAttribute('aria-pressed', String(saved));
+    star.onclick = e => {
+        e.stopPropagation();
+        sendToHost('toggleFavorite', {link});
+    };
+    card.appendChild(star);
 
     // Details
     const detailsDiv = document.createElement('div');
@@ -895,8 +1138,12 @@ function createServerCard(link, isSelected, ping, loading, showDelete = true, ve
 
     const metaSpan = document.createElement('span');
     metaSpan.className = 'server-meta';
-    metaSpan.innerText = getProtocolHost(link) + (verificationStatus ? ' · ' + verificationStatus : ' · Не проверен');
-    detailsDiv.appendChild(metaSpan);
+    metaSpan.textContent = getProtocolHost(link) + ' · ' + probeHint(verificationStatus || t('Не проверен'));
+    const score = rating(link, ping);
+    const quality = document.createElement('span');
+    quality.className = 'quality-score';
+    quality.textContent = score.total ? t('Успешно ') + score.score + t('% · проверок: ') + score.total : t('Нет оценок');
+    detailsDiv.appendChild(quality);
     card.appendChild(detailsDiv);
 
     // Ping area
@@ -911,25 +1158,38 @@ function createServerCard(link, isSelected, ping, loading, showDelete = true, ve
         const badge = document.createElement('span');
         if (ping < 0) {
             badge.className = 'ping-badge high';
-            badge.innerText = 'Нет подтверждения';
+            badge.innerText = language === 'en' ? 'Check failed' : 'Сбой проверки';
+            badge.title = probeHint(verificationStatus);
         } else {
             badge.className = 'ping-badge' + (ping > 300 ? ' high' : (ping > 150 ? ' medium' : ''));
             badge.innerText = `HTTPS ${ping} ms`;
             if (verificationStatus === 'Частичная доступность') badge.className = 'ping-badge medium';
         }
         pingArea.appendChild(badge);
-    } else {
-        // Simple clickable text to measure ping on click
-        const pingBtn = document.createElement('span');
-        pingBtn.className = 'text-link-btn';
-        pingBtn.style.fontSize = '11px';
-        pingBtn.innerText = 'Проверить';
-        pingBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            sendToHost('checkServerPing', { link });
-        });
-        pingArea.appendChild(pingBtn);
     }
+    if (appState.speeds[link]) {
+        const result = document.createElement('span');
+        result.className = 'quality-score';
+        result.textContent = appState.speeds[link].toFixed(1) + t(' Мбит/с');
+        pingArea.append(result);
+    }
+    const check = document.createElement('button');
+    check.className = 'speed-test';
+    check.textContent = appState.testingSpeed === link ? t('Замер…') : t('Проверить ▾');
+    check.disabled = loading || !!appState.testingSpeed;
+    check.onclick = e => {
+        e.stopPropagation();
+        if (['CONNECTED','CONNECTING'].includes(appState.vpnState)) return showToast(t('Отключите VPN и повторите проверку.'));
+        serverMenu(getDisplayLabel(link), t('Выберите проверку'), [
+            [t('Доступность и задержка'), () => sendToHost('checkServerPing', {link})],
+            [t('Скорость загрузки · 2 МБ'), () => {
+                appState.testingSpeed = link;
+                renderLists();
+                sendToHost('testSpeed', {link});
+            }]
+        ]);
+    };
+    pingArea.appendChild(check);
     card.appendChild(pingArea);
 
     // Action buttons area
@@ -942,7 +1202,7 @@ function createServerCard(link, isSelected, ping, loading, showDelete = true, ve
     // Copy/Share button
     const copyBtn = document.createElement('button');
     copyBtn.className = 'btn-delete-server';
-    copyBtn.title = 'Копировать ссылку';
+    copyBtn.title = t('Копировать ссылку');
     copyBtn.innerHTML = `
         <svg viewBox="0 0 24 24" width="16" height="16">
             <path fill="currentColor" d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/>
@@ -958,7 +1218,7 @@ function createServerCard(link, isSelected, ping, loading, showDelete = true, ve
     if (showDelete) {
         const delBtn = document.createElement('button');
         delBtn.className = 'btn-delete-server';
-        delBtn.title = 'Удалить сервер';
+        delBtn.title = t('Удалить сервер');
         delBtn.innerHTML = `
             <svg viewBox="0 0 24 24" width="16" height="16">
                 <path fill="currentColor" d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
@@ -966,62 +1226,34 @@ function createServerCard(link, isSelected, ping, loading, showDelete = true, ve
         `;
         delBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            if (confirm("Удалить этот сервер из списка?")) {
+            if (confirm(t("Удалить этот сервер из списка?"))) {
                 sendToHost('deleteConfig', { link });
             }
         });
         actionsDiv.appendChild(delBtn);
     }
 
-    card.appendChild(actionsDiv);
+    const toggle = document.createElement('button');
+    toggle.className = 'speed-test';
+    const details = document.createElement('div');
+    details.className = 'server-details';
+    details.append(metaSpan, actionsDiv);
+    details.onclick = e => e.stopPropagation();
+    const expand = open => {
+        details.hidden = !open;
+        toggle.textContent = open ? t('Скрыть ▴') : t('Подробнее ▾');
+        toggle.setAttribute('aria-expanded', String(open));
+    };
+    expand(expandedServers.has(link));
+    toggle.onclick = e => {
+        e.stopPropagation();
+        if (details.hidden) expandedServers.add(link); else expandedServers.delete(link);
+        expand(details.hidden);
+    };
+    card.append(toggle, details);
     return card;
 }
 
-function updateServerPingBadge(link, latency, loading) {
-    const list = document.getElementById('servers-list');
-    if (!list) return;
-    const card = Array.from(list.querySelectorAll('.server-card')).find(el => el.dataset.link === link);
-    if (!card) {
-        renderServersList();
-        return;
-    }
-    const verificationStatus = appState.verificationStatuses[link] || '';
-    const metaSpan = card.querySelector('.server-meta');
-    if (metaSpan) {
-        metaSpan.innerText = getProtocolHost(link) + (verificationStatus ? ' · ' + verificationStatus : ' · Не проверен');
-    }
-    const pingArea = card.querySelector('.server-ping-area');
-    if (!pingArea) return;
-    pingArea.innerHTML = '';
-    if (loading) {
-        const spinner = document.createElement('div');
-        spinner.className = 'ping-loading-spinner';
-        pingArea.appendChild(spinner);
-    } else if (latency !== undefined && latency !== null) {
-        const badge = document.createElement('span');
-        if (latency < 0) {
-            badge.className = 'ping-badge high';
-            badge.innerText = 'Нет подтверждения';
-        } else {
-            badge.className = 'ping-badge' + (latency > 300 ? ' high' : (latency > 150 ? ' medium' : ''));
-            badge.innerText = `HTTPS ${latency} ms`;
-            if (verificationStatus === 'Частичная доступность') badge.className = 'ping-badge medium';
-        }
-        pingArea.appendChild(badge);
-    } else {
-        const pingBtn = document.createElement('span');
-        pingBtn.className = 'text-link-btn';
-        pingBtn.style.fontSize = '11px';
-        pingBtn.innerText = 'Проверить';
-        pingBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            sendToHost('checkServerPing', { link });
-        });
-        pingArea.appendChild(pingBtn);
-    }
-}
-
-// --- LOGS MANAGEMENT ---
 function appendLogLine(line) {
     appState.logs.push(line);
     if (appState.logs.length > 500) {
@@ -1050,7 +1282,7 @@ function renderAllLogs() {
     view.innerHTML = '';
 
     if (appState.logs.length === 0) {
-        view.innerHTML = '<div class="log-line empty">Логи отсутствуют</div>';
+        view.innerHTML = '<div class="log-line empty">' + t('Логи отсутствуют') + '</div>';
         return;
     }
 
@@ -1117,7 +1349,7 @@ function getProtocolHost(link) {
             }
         }
 
-        let protocol = "vless";
+        let protocol = link.split("://")[0];
 
         if (link.startsWith("vless://")) protocol = "vless";
         else if (link.startsWith("naive+https://")) protocol = "naive";
@@ -1170,7 +1402,7 @@ function showToast(message, durationMs = 3000) {
 
     const toast = document.createElement('div');
     toast.className = 'toast';
-    toast.innerText = message;
+    toast.innerText = hostText(message);
     container.appendChild(toast);
 
     // Trigger enter animation

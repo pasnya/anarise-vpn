@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 namespace Anarise;
 
 public enum ProbeStatus { Verified, Limited, InvalidConfig, MissingEngine, EngineStartFailed, Busy, Timeout, UnexpectedResponse, NetworkError }
-public sealed record ServerProbeResult(ProbeStatus Status, long Latency = -1, DateTimeOffset? VerifiedAt = null)
+public sealed record ServerProbeResult(ProbeStatus Status, long Latency = -1, DateTimeOffset? VerifiedAt = null, double? Mbps = null)
 {
     public bool IsUsable => Status is ProbeStatus.Verified or ProbeStatus.Limited;
     public string Label => Status switch
@@ -106,7 +106,35 @@ public sealed class ServerProbe
         return source;
     }
 
-    public async Task<ServerProbeResult> CheckAsync(string link)
+    internal static async Task<ServerProbeResult> DownloadTestAsync(HttpClient client)
+    {
+        const int size = 2_000_000;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        try
+        {
+            var timer = Stopwatch.StartNew();
+            using var response = await client.GetAsync($"https://speed.cloudflare.com/__down?bytes={size}",
+                HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (response.StatusCode != HttpStatusCode.OK ||
+                response.Content.Headers.ContentType?.MediaType != "application/octet-stream")
+                return new(ProbeStatus.UnexpectedResponse);
+            await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token);
+            var buffer = new byte[32768];
+            int total = 0;
+            while (total <= size)
+            {
+                var n = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, size + 1 - total)), timeout.Token);
+                if (n == 0) break;
+                total += n;
+            }
+            if (total != size) return new(ProbeStatus.UnexpectedResponse);
+            return new(ProbeStatus.Verified, Mbps: size * 8.0 / timer.Elapsed.TotalSeconds / 1_000_000);
+        }
+        catch (OperationCanceledException) { return new(ProbeStatus.Timeout); }
+        catch { return new(ProbeStatus.NetworkError); }
+    }
+
+    public async Task<ServerProbeResult> CheckAsync(string link, bool speed = false)
     {
         Process? process = null;
         var reservations = new List<TcpListener>();
@@ -167,6 +195,7 @@ public sealed class ServerProbe
             };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(6) };
             client.DefaultRequestHeaders.CacheControl = new() { NoCache = true, NoStore = true };
+            if (speed) return await DownloadTestAsync(client);
             var passed = new HashSet<string>();
             var delays = new List<long>();
             bool timedOut = false, unexpected = false;

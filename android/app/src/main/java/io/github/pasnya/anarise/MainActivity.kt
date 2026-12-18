@@ -1,6 +1,8 @@
 package io.github.pasnya.anarise
 
 import android.os.Bundle
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,7 +20,9 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            VlessVPNTheme {
+            val theme = viewModel.theme.collectAsState().value
+            val dark = theme == "dark" || (theme == "system" && isSystemInDarkTheme())
+            VlessVPNTheme(darkTheme = dark) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

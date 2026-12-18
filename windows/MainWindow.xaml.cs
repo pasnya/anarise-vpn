@@ -39,6 +39,7 @@ namespace Anarise
         // Settings
         private bool killSwitch = false;
         private bool autostart = false;
+        private bool english;
         private bool minimizeToTray = true;
         private bool autoreconnect = true;
         private System.Windows.Forms.NotifyIcon? trayIcon;
@@ -54,7 +55,7 @@ namespace Anarise
         private string proxyPassword = LocalProxyCredentials.Create();
         private bool vpnMode = false;
         private bool systemProxy = true;
-        private const string AppVersion = "1.4.28";
+        private const string AppVersion = "1.4.29";
         private const string RequiredXrayVersion = "26.7.11";
         // Binary downloads can be several dozen megabytes and may be throttled by
         // GitHub/CDN or a corporate proxy. HttpClient's default 100-second timeout
@@ -101,6 +102,10 @@ namespace Anarise
             networkStateGuard = new NetworkStateGuard(appDataPath);
 
             Directory.CreateDirectory(appDataPath);
+            transfer = new(PostToUi);
+            subscriptions = new(appDataPath, () => configHistory, ApplySubscription, PostToUi);
+            library = new(appDataPath, PostToUi);
+            smart = new(library.Quality);
             Directory.CreateDirectory(binariesPath);
 
             networkStateGuard.RecoverInterruptedSession();
@@ -137,6 +142,8 @@ namespace Anarise
                     return;
                 }
 
+                subscriptions.Stop();
+                smart.Cancel();
                 if (trayIcon != null)
                 {
                     trayIcon.Visible = false;
@@ -267,7 +274,33 @@ namespace Anarise
 
                 switch (action)
                 {
+                    case "setTheme":
+                        var choice = node?["theme"]?.ToString();
+                        if (SettingsProfile.ValidTheme(choice))
+                        {
+                            theme = choice!;
+                            SaveSettings();
+                            PostToUi(new { action = "updateSettings", settings = new { theme } });
+                        }
+                        break;
+                    case "importSettings":
+                    case "exportSettings":
+                    case "applySettings":
+                    case "cancelSettings":
+                        transfer.Run(action, ChooseSettingsFile, Snapshot, ApplyProfile,
+                            isConnected || starting > 0 || reconnectInProgress || smart.Active || testingSpeed != 0);
+                        break;
+                    case "uiLanguage":
+                        english = node?["language"]?.ToString() == "en";
+                        if (trayIcon?.ContextMenuStrip is { } menu)
+                        {
+                            menu.Items[0].Text = english ? "Open ANARISE" : "Открыть ANARISE";
+                            menu.Items[2].Text = english ? "Exit" : "Выход";
+                        }
+                        break;
+
                     case "appReady":
+                        _ = subscriptions.StartAsync();
                         SyncSettingsAndHistory();
                         binariesSetupTask ??= CheckAndDownloadBinaries();
                         await binariesSetupTask;
@@ -279,11 +312,16 @@ namespace Anarise
                         break;
 
                     case "importSubscription":
-                        string? subUrl = node?["url"]?.ToString();
-                        if (!string.IsNullOrEmpty(subUrl))
-                        {
-                            await ImportSubscription(subUrl);
-                        }
+                        await subscriptions.RunAsync(action, node?["url"]?.ToString()?.Trim(), node?["enabled"]?.GetValue<bool>() ?? true);
+                        break;
+                    case "refreshSubscription":
+                    case "toggleSubscription":
+                    case "forgetSubscription":
+                        await subscriptions.RunAsync(action, node?["id"]?.ToString());
+                        break;
+                    case "testSpeed":
+                        if (node?["link"]?.ToString() is { Length: > 0 } speedLink)
+                            await TestSpeedAsync(speedLink);
                         break;
 
                     case "selectConfig":
@@ -292,11 +330,21 @@ namespace Anarise
                         PostToUi(new { action = "updateSelectedConfig", link = currentConfigLink });
                         break;
 
+                    case "findDuplicates":
+                    case "findUnavailable":
+                    case "cancelCleanup":
+                    case "confirmCleanup":
+                        library.Cleanup(action, configHistory, currentConfigLink, ApplySubscription,
+                            smart.Forget, isConnected || starting > 0 || reconnectInProgress || smart.Active || testingSpeed != 0 || checking > 0 || externalScanInProgress);
+                        break;
+
                     case "deleteConfig":
                         string? linkToDelete = node?["link"]?.ToString();
                         if (!string.IsNullOrEmpty(linkToDelete))
                         {
                             configHistory.Remove(linkToDelete);
+                            smart.Forget(linkToDelete);
+                            library.Sync(configHistory, linkToDelete, remove: true);
                             if (currentConfigLink == linkToDelete)
                             {
                                 currentConfigLink = configHistory.FirstOrDefault() ?? "";
@@ -308,11 +356,22 @@ namespace Anarise
                         }
                         break;
 
+                    case "smartConnect":
+                        if (!isConnected && !smart.Active)
+                        {
+                            reconnectCts?.Cancel();
+                            await RunSmartAsync();
+                        }
+                        break;
+
                     case "connect":
+                        smart.Cancel();
+                        reconnectCts?.Cancel();
                         await StartConnection();
                         break;
 
                     case "disconnect":
+                        smart.Cancel();
                         StopConnection();
                         break;
 
@@ -320,6 +379,12 @@ namespace Anarise
                         SetConnectionMode(node?["mode"]?.ToString());
                         break;
 
+                    case "getLibrary":
+                        library.Sync(configHistory);
+                        break;
+                    case "toggleFavorite":
+                        library.Sync(configHistory, node?["link"]?.ToString());
+                        break;
                     case "checkServerPing":
                         string? linkToPing = node?["link"]?.ToString();
                         if (!string.IsNullOrEmpty(linkToPing))
@@ -406,7 +471,31 @@ namespace Anarise
         }
 
         // --- CORE PROCESS EXECUTION ---
+        private readonly SettingsTransfer transfer;
+        private string theme = "light";
+        private int starting;
+        private readonly Subscriptions subscriptions;
+        private readonly ServerLibrary library;
+        private readonly SmartConnection smart;
+
+        private Task RunSmartAsync(bool resume = false) =>
+            smart.RunAsync(configHistory, VerifyProxyTrafficAsync, async link =>
+            {
+                if (!configHistory.Contains(link)) return false;
+                currentConfigLink = link;
+                PostToUi(new { action = "updateSelectedConfig", link });
+                await StartConnection();
+                return isConnected;
+            }, PostToUi, resume);
+
         private async Task StartConnection()
+        {
+            Interlocked.Increment(ref starting);
+            try { await StartCoreAsync(); }
+            finally { Interlocked.Decrement(ref starting); }
+        }
+
+        private async Task StartCoreAsync()
         {
             binariesSetupTask ??= CheckAndDownloadBinaries();
             await binariesSetupTask;
@@ -435,7 +524,7 @@ namespace Anarise
                 if (!EnsureLocalPortsAvailable())
                 {
                     LogToUi("Не удалось найти свободные локальные порты для прокси.");
-                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "ports" });
                     return;
                 }
 
@@ -449,7 +538,7 @@ namespace Anarise
                 catch (Exception ex)
                 {
                     LogToUi("Ошибка парсинга конфигурации: " + ex.Message);
-                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "config" });
                     return;
                 }
 
@@ -462,7 +551,7 @@ namespace Anarise
                 catch (FormatException ex)
                 {
                     LogToUi("Ошибка geo-маршрутизации: " + ex.Message);
-                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "rules" });
                     return;
                 }
                 bool requiresRoutingCore = configuredGeoRules.Count > 0 && (isHysteria || isMieru);
@@ -476,21 +565,21 @@ namespace Anarise
                 if (!isMieru && !isHysteria && !IsXrayVersionAtLeast(exePath, RequiredXrayVersion))
                 {
                     LogToUi($"Для подключения требуется Xray {RequiredXrayVersion} или новее. Перезапустите приложение для обновления модулей.");
-                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "module" });
                     return;
                 }
 
                 if (!File.Exists(exePath))
                 {
                     LogToUi($"Критическая ошибка: файл ядра {executable} не найден по пути {exePath}");
-                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "module" });
                     return;
                 }
 
                 if (requiresRoutingCore && !IsXrayVersionAtLeast(xrayPath, RequiredXrayVersion))
                 {
                     LogToUi($"Geo-маршрутизация для Hysteria2/Mieru требует Xray {RequiredXrayVersion} или новее.");
-                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "module" });
                     return;
                 }
 
@@ -516,7 +605,7 @@ namespace Anarise
                     catch (Exception ex)
                     {
                         LogToUi("Ошибка разрешения DNS для Mieru: " + ex.Message);
-                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "dns" });
                         return;
                     }
                 }
@@ -545,7 +634,7 @@ namespace Anarise
                     catch (Exception ex)
                     {
                         LogToUi("Ошибка разрешения DNS для Hysteria: " + ex.Message);
-                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "dns" });
                         return;
                     }
                 }
@@ -623,7 +712,7 @@ namespace Anarise
                     catch (Exception ex)
                     {
                         LogToUi("Ошибка подготовки конфигурации Xray: " + ex.Message);
-                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "config" });
                         return;
                     }
                 }
@@ -687,7 +776,7 @@ namespace Anarise
                 if (coreProcess.HasExited)
                 {
                     LogToUi("Процесс ядра неожиданно завершился.");
-                    PostToUi(new { action = "updateState", state = "ERROR" });
+                    PostToUi(new { action = "updateState", state = "ERROR", reason = "tunnel" });
                     return;
                 }
 
@@ -718,7 +807,7 @@ namespace Anarise
                     {
                         LogToUi("Общий geo-маршрутизатор Xray неожиданно завершился.");
                         StopTunnelCore();
-                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                        if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "tunnel" });
                         return;
                     }
                     LogToUi("Общий geo-маршрутизатор активен для Hysteria2/Mieru.");
@@ -746,7 +835,7 @@ namespace Anarise
                         StopTun2Socks();
                         LogToUi("Не удалось запустить VPN-туннель.");
                         StopTunnelCore();
-                        PostToUi(new { action = "updateState", state = "ERROR" });
+                        PostToUi(new { action = "updateState", state = "ERROR", reason = "tunnel" });
                         return;
                     }
                 }
@@ -790,6 +879,20 @@ namespace Anarise
                 if (gen != connectionGeneration) return;
 
                 isConnected = true;
+            if (smart.Active)
+            {
+                var port = socksPort;
+                var user = proxyAuthEnabled ? proxyUsername : null;
+                var password = proxyPassword;
+                _ = smart.MonitorAsync(currentConfigLink,
+                    token => ConnectionQuality.CheckAsync(port, user, password, token),
+                    () => autoreconnect && NetworkInterface.GetIsNetworkAvailable(), LogToUi, () =>
+                    {
+                        if (!isConnected || gen != connectionGeneration || !smart.Active) return;
+                        StopConnection(preserveKillSwitch: true);
+                        ScheduleReconnect();
+                    });
+            }
                 reconnectAttempts = 0;
                 connectionStartTime = DateTime.Now;
                 totalUploadBytes = 0;
@@ -824,6 +927,7 @@ namespace Anarise
 
         private void StopConnection(bool preserveKillSwitch = false)
         {
+            smart.StopMonitor();
             System.Threading.Interlocked.Increment(ref connectionGeneration);
             if (!preserveKillSwitch)
             {
@@ -1378,7 +1482,12 @@ namespace Anarise
 
         private void ScheduleReconnect()
         {
-            if (!autoreconnect || reconnectInProgress || string.IsNullOrWhiteSpace(currentConfigLink)) return;
+            if (!autoreconnect || string.IsNullOrWhiteSpace(currentConfigLink))
+            {
+                smart.Cancel();
+                return;
+            }
+            if (reconnectInProgress) return;
             if (reconnectAttempts >= 3)
             {
                 LogToUi("Автопереподключение остановлено после 3 попыток.");
@@ -1400,7 +1509,15 @@ namespace Anarise
                     await Dispatcher.InvokeAsync(async () =>
                     {
                         reconnectInProgress = false;
-                        if (!token.IsCancellationRequested && !isConnected) await StartConnection();
+                        if (!token.IsCancellationRequested && !isConnected)
+                        {
+                            if (smart.HasBackup) await RunSmartAsync(resume: true);
+                            else
+                            {
+                                smart.Cancel();
+                                await StartConnection();
+                            }
+                        }
                     });
                 }
                 catch (OperationCanceledException) { }
@@ -1431,7 +1548,16 @@ namespace Anarise
         private async Task CheckPingAsync(string link)
         {
             PostToUi(new { action = "updatePingLoading", link = link, loading = true });
-            var result = await VerifyProxyTrafficAsync(link);
+            Interlocked.Increment(ref checking);
+            ServerProbeResult result;
+            try
+            {
+                result = await VerifyProxyTrafficAsync(link);
+                if (!result.IsUsable) library.Checked(link, result.Status);
+            }
+            finally { Interlocked.Decrement(ref checking); }
+            if (result.IsUsable || result.Status is ProbeStatus.Timeout or ProbeStatus.NetworkError or ProbeStatus.UnexpectedResponse)
+                library.Quality.Record(link, result.IsUsable);
             PostToUi(new { action = "updatePing", link = link, latency = result.Latency, verificationStatus = result.Label });
         }
 
@@ -1453,7 +1579,9 @@ namespace Anarise
                 binariesSetupTask ??= CheckAndDownloadBinaries();
                 await binariesSetupTask;
                 if (isConnected) return new(ProbeStatus.Busy);
-                return await new ServerProbe(binariesPath, appDataPath).CheckAsync(link);
+                var result = await new ServerProbe(binariesPath, appDataPath).CheckAsync(link);
+                if (result.IsUsable) library.Checked(link, result.Status);
+                return result;
             }
             finally { validationSlots.Release(); }
         }
@@ -1536,83 +1664,96 @@ namespace Anarise
                 PostToUi(new { action = "updateExternalScanning", scanning = false });
             }
         }
-        // --- SUBSCRIPTION IMPORT ---
-        private async Task ImportSubscription(string url)
+        private string? ChooseSettingsFile(bool save)
         {
-            if (string.IsNullOrEmpty(url)) return;
+            Microsoft.Win32.FileDialog picker = save
+                ? new Microsoft.Win32.SaveFileDialog { FileName = "Anarise-settings.json", AddExtension = true }
+                : new Microsoft.Win32.OpenFileDialog();
+            picker.Filter = english ? "ANARISE settings (*.json)|*.json" : "Настройки ANARISE (*.json)|*.json";
+            picker.DefaultExt = ".json";
+            return picker.ShowDialog(this) == true ? picker.FileName : null;
+        }
 
-            LogToUi("Загрузка подписки по ссылке: " + url);
-            using (var client = new HttpClient())
+        private SettingsProfile Snapshot() => new()
+        {
+            Format = "anarise-settings", Version = 1, Theme = theme,
+            KillSwitch = killSwitch, Autostart = autostart, Autoreconnect = autoreconnect,
+            GeoRoutingRules = geoRoutingRules,
+            Desktop = new()
             {
-                client.Timeout = TimeSpan.FromSeconds(10);
+                Mode = vpnMode ? "tun" : "systemProxy", SocksPort = socksPort, HttpPort = httpPort,
+                BypassLan = bypassLan, ProxyAuthEnabled = proxyAuthEnabled, MinimizeToTray = minimizeToTray
+            }
+        };
+
+        private void AssignProfile(SettingsProfile profile)
+        {
+            theme = profile.Theme;
+            killSwitch = profile.KillSwitch;
+            autostart = profile.Autostart;
+            autoreconnect = profile.Autoreconnect;
+            geoRoutingRules = profile.GeoRoutingRules;
+            if (profile.Desktop is not { } d) return;
+            vpnMode = d.Mode == "tun";
+            systemProxy = !vpnMode;
+            socksPort = d.SocksPort;
+            httpPort = d.HttpPort;
+            bypassLan = d.BypassLan;
+            proxyAuthEnabled = d.ProxyAuthEnabled;
+            minimizeToTray = d.MinimizeToTray ?? minimizeToTray;
+        }
+
+        private void ApplyProfile(SettingsProfile profile)
+        {
+            var old = Snapshot();
+            AssignProfile(profile);
+            try { SaveSettings(); }
+            catch { AssignProfile(old); throw; }
+            if (old.Autostart != autostart) SetAutostartRegistry(autostart);
+            if (old.KillSwitch && !killSwitch) SystemProxyManager.SetKillSwitchBlocked(false);
+            SyncSettingsAndHistory();
+        }
+
+        private void ApplySubscription(List<string> links)
+        {
+            SecureStorage.Write(configHistoryPath, JsonSerializer.Serialize(links));
+            configHistory.Clear();
+            configHistory.AddRange(links);
+            if (!isConnected && !links.Contains(currentConfigLink))
+            {
+                currentConfigLink = links.FirstOrDefault() ?? "";
+                SaveSettings();
+                PostToUi(new { action = "updateSelectedConfig", link = currentConfigLink });
+            }
+            PostToUi(new { action = "updateHistory", history = configHistory });
+        }
+
+        private int checking;
+            private int testingSpeed;
+
+        private async Task TestSpeedAsync(string link)
+        {
+            if (Interlocked.Exchange(ref testingSpeed, 1) != 0) return;
+            ServerProbeResult result = new(ProbeStatus.Busy);
+            try
+            {
+                if (isConnected || smart.Active) return;
+                binariesSetupTask ??= CheckAndDownloadBinaries();
+                await binariesSetupTask;
+                await validationSlots.WaitAsync();
                 try
                 {
-                    string content = await DesktopCoreServices.GetBoundedTextAsync(client, url);
-                    
-                    // Decrypt base64 if base64 subscription
-                    string decodedContent;
-                    try
-                    {
-                        content = content.Trim();
-                        int mod4 = content.Length % 4;
-                        if (mod4 > 0) content += new string('=', 4 - mod4);
-                        byte[] bytes = Convert.FromBase64String(content);
-                        decodedContent = Encoding.UTF8.GetString(bytes);
-                    }
-                    catch
-                    {
-                        decodedContent = content; // Fallback to plain text
-                    }
-
-                    int addedCount = 0;
-                    string trimmedDecoded = decodedContent.Trim();
-                    if (trimmedDecoded.Contains("type: mieru") || trimmedDecoded.Contains("type: \"mieru\"") || trimmedDecoded.Contains("type: 'mieru'"))
-                    {
-                        if (!configHistory.Contains(trimmedDecoded))
-                        {
-                            configHistory.Add(trimmedDecoded);
-                            addedCount++;
-                        }
-                    }
-                    else
-                    {
-                        var lines = decodedContent.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
-                        foreach (var line in lines)
-                        {
-                            string trimmed = line.Trim();
-                            if (trimmed.StartsWith("vless://") || trimmed.StartsWith("vmess://") || trimmed.StartsWith("naive+https://") || trimmed.StartsWith("hysteria2://") || trimmed.StartsWith("hy2://") || trimmed.StartsWith("mieru://") || trimmed.StartsWith("mierus://"))
-                            {
-                                if (!configHistory.Contains(trimmed))
-                                {
-                                    configHistory.Add(trimmed);
-                                    addedCount++;
-                                }
-                            }
-                        }
-                    }
-
-                    if (addedCount > 0)
-                    {
-                        SaveHistory();
-                        if (string.IsNullOrEmpty(currentConfigLink) && configHistory.Count > 0)
-                        {
-                            currentConfigLink = configHistory.First();
-                            SaveSettings();
-                            PostToUi(new { action = "updateSelectedConfig", link = currentConfigLink });
-                        }
-                        PostToUi(new { action = "updateHistory", history = configHistory });
-                        PostToUi(new { action = "showToast", message = $"Импортировано серверов: {addedCount}" });
-                    }
-                    else
-                    {
-                        PostToUi(new { action = "showToast", message = "Новых рабочих ссылок не обнаружено" });
-                    }
+                    if (!isConnected && !smart.Active)
+                        result = await new ServerProbe(binariesPath, appDataPath).CheckAsync(link, speed: true);
                 }
-                catch (Exception ex)
-                {
-                    LogToUi("Ошибка импорта подписки: " + ex.Message);
-                    PostToUi(new { action = "showToast", message = "Ошибка загрузки подписки" });
-                }
+                finally { validationSlots.Release(); }
+            }
+            catch { result = new(ProbeStatus.EngineStartFailed); }
+            finally
+            {
+                Interlocked.Exchange(ref testingSpeed, 0);
+                if (result.Mbps > 0) library.Checked(link, ProbeStatus.Verified);
+                PostToUi(new { action = "speedResult", link, mbps = result.Mbps, error = result.Label });
             }
         }
 
@@ -1991,6 +2132,7 @@ namespace Anarise
                     var settings = JsonSerializer.Deserialize<Dictionary<string, object>>(json);
                     if (settings != null)
                     {
+                        if (settings.TryGetValue("theme", out var style) && SettingsProfile.ValidTheme(style?.ToString())) theme = style!.ToString()!;
                         if (settings.TryGetValue("currentConfigLink", out var valLink)) currentConfigLink = valLink?.ToString() ?? "";
                         if (settings.TryGetValue("killSwitch", out var valKs) && valKs != null) killSwitch = Convert.ToBoolean(valKs.ToString());
                         if (settings.TryGetValue("autostart", out var valAs) && valAs != null) autostart = Convert.ToBoolean(valAs.ToString());
@@ -2016,6 +2158,7 @@ namespace Anarise
             var settings = new Dictionary<string, object>
             {
                 ["currentConfigLink"] = currentConfigLink,
+                ["theme"] = theme,
                 ["killSwitch"] = killSwitch,
                 ["autostart"] = autostart,
                 ["minimizeToTray"] = minimizeToTray,
@@ -2074,6 +2217,7 @@ namespace Anarise
         {
             var settingsObj = new
             {
+                theme,
                 killSwitch = killSwitch,
                 autostart = autostart,
                 minimizeToTray = minimizeToTray,

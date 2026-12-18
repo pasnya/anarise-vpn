@@ -31,8 +31,8 @@ android {
         applicationId = "io.github.pasnya.anarise"
         minSdk = 24
         targetSdk = 36
-        versionCode = 39
-        versionName = "1.4.28"
+        versionCode = 40
+        versionName = "1.4.29"
         ndk {
             abiFilters.add("arm64-v8a")
         }
@@ -111,6 +111,7 @@ dependencies {
 
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
+  testImplementation("org.json:json:20240303")
   testImplementation(libs.kotlinx.coroutines.test)
 
   // Instrumented tests: jUnit rules and runners

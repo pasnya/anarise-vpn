@@ -433,9 +433,11 @@ public static class DesktopCoreServices
         return coreConfig.ToJsonString();
     }
 
-    public static async Task<string> GetBoundedTextAsync(HttpClient client, string url)
+    public static async Task<string> GetBoundedTextAsync(HttpClient client, string url, CancellationToken token = default)
     {
-        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         response.EnsureSuccessStatusCode();
         if (response.Content.Headers.ContentLength > MaxSubscriptionBytes)
             throw new InvalidDataException("Размер подписки превышает допустимый предел 1 МБ.");
@@ -445,7 +447,7 @@ public static class DesktopCoreServices
         var buffer = new byte[8192];
         while (true)
         {
-            int count = await input.ReadAsync(buffer, 0, buffer.Length);
+            int count = await input.ReadAsync(buffer.AsMemory(), timeout.Token);
             if (count == 0) break;
             if (output.Length + count > MaxSubscriptionBytes)
                 throw new InvalidDataException("Размер подписки превышает допустимый предел 1 МБ.");

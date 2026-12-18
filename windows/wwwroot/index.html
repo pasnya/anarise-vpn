@@ -6,12 +6,13 @@
     <title>ANARISE VPN</title>
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="fonts.css">
+    <link rel="stylesheet" href="theme.css">
 </head>
 <body>
     <div id="app" class="app-container">
         
         <!-- MAIN DASHBOARD SCREEN -->
-        <div id="screen-main" class="screen active">
+        <div id="screen-main" class="screen active view-dashboard">
             <aside class="variant-sidebar" aria-label="Навигация">
                 <div class="sidebar-brand">
                     <img src="logo.png" alt="" class="sidebar-logo">
@@ -34,9 +35,6 @@
                     <button class="sidebar-nav-item" type="button" data-nav-view="servers" data-nav-tab="tab-servers">
                         <span class="nav-glyph">◈</span><span>Серверы</span>
                     </button>
-                    <button class="sidebar-nav-item" type="button" data-nav-view="diagnostics" data-nav-tab="tab-logs">
-                        <span class="nav-glyph">⌁</span><span>Диагностика</span>
-                    </button>
                     <button class="sidebar-nav-item" type="button" id="btn-sidebar-settings">
                         <span class="nav-glyph">⚙</span><span>Настройки</span>
                     </button>
@@ -45,6 +43,7 @@
             </aside>
             <!-- Header -->
             <header class="header">
+                <button id="back-home" class="icon-btn" aria-label="На главную">←</button>
                 <div class="logo-area">
                     <img src="logo.png" alt="Logo" class="logo-img">
                     <h1 class="brand-name">ANARISE</h1>
@@ -61,8 +60,10 @@
                 <div class="zen-status-badge">
                     <span class="zen-status-dot"></span>
                     <span id="status-label" class="status-text disconnected">Отключено</span>
+                    <span id="connection-duration-card" class="hidden" title="Время подключения">· <span id="stat-duration">00:00:00</span></span>
                 </div>
                 <p id="zen-status-subline" class="zen-subline">Интернет работает напрямую</p>
+                <button id="error-logs" class="text-link-btn hidden">Открыть диагностику</button>
                 <span id="server-count" style="display:none;">0</span>
             </section>
 
@@ -77,66 +78,30 @@
             </div>
 
             <!-- Active Server Card (Interactive Selector) -->
-            <div class="active-server-card" id="card-active-server" title="Нажмите, чтобы выбрать сервер">
+            <div class="active-server-card" id="card-active-server" role="button" tabindex="0" title="Открыть список серверов">
                 <div class="card-icon">
                     <svg viewBox="0 0 24 24" width="22" height="22">
                         <path fill="currentColor" d="M12,2C6.48,2,2,6.48,2,12s4.48,10,10,10s10-4.48,10-10S17.52,2,12,2z M11,19.93C7.05,19.44,4,16.08,4,12 c0-0.43,0.04-0.85,0.11-1.27L9,15v2c0,1.1,0.9,2,2,2V19.93z M17.9,17.4c-0.26-0.81-1-1.4-1.9-1.4h-1v-3c0-0.55-0.45-1-1-1H9V9H8 V7h2V5.5C10,4.67,10.67,4,11.5,4S13,4.67,13,5.5V8h3c1.1,0,2,0.9,2,2v1.78C18.61,12.78,19,13.84,19,15 C19,15.9,18.59,16.71,17.9,17.4z"/>
                     </svg>
                 </div>
                 <div class="card-details">
-                    <span class="card-title">Локация подключения</span>
+                    <span class="card-title">Сервер · <span id="active-mode">TUN</span></span>
                     <span id="active-server-name" class="card-value">Сервер не выбран</span>
                 </div>
                 <div class="card-action-hint">
-                    <span>Выбрать</span>
+                    <span>К списку серверов</span>
                     <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"/></svg>
                 </div>
             </div>
 
-            <!-- Quick Action Row -->
-            <div class="action-row">
-                <button id="btn-paste" class="action-btn" title="Вставить ссылку из буфера обмена">
-                    <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M19,2h-4.18C14.4,0.84,13.3,0,12,0S9.6,0.84,9.18,2H5C3.9,2,3,2.9,3,4v16c0,1.1,0.9,2,2,2h14c1.1,0,2-0.9,2-2V4 C21,2.9,20.1,2,19,2z M12,2c0.55,0,1,0.45,1,1s-0.45,1-1,1s-1-0.45-1-1S11.45,3,12,3z M19,20H5V4h2v3h10V4h2V20z"/>
-                    </svg>
-                    <span>Вставить ссылку</span>
-                </button>
-                <button id="btn-import-sub" class="action-btn" title="Импортировать подписку по ссылке">
-                    <svg viewBox="0 0 24 24" width="18" height="18">
-                        <path fill="currentColor" d="M20 6h-8l-2-2H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-1 11h-2v2h-2v-2h-2v-2h2v-2h2v2h2v2z"/>
-                    </svg>
-                    <span>Подписка</span>
-                </button>
+            <div class="auto-row">
+                <button id="btn-smart" class="action-btn" title="Проверить трафик и подключиться через один из сохранённых серверов">Авто · выбрать сервер из истории</button>
             </div>
-
-            <section class="connection-mode-control" aria-label="Режим подключения">
-                <div class="connection-mode-heading">
-                    <span>Режим подключения</span>
-                    <span id="connection-mode-note" class="connection-mode-note">Изменение применяется при следующем подключении</span>
-                </div>
-                <div class="connection-mode-options" role="group" aria-label="Выберите режим подключения">
-                    <button id="mode-tun" class="connection-mode-option" type="button" aria-pressed="false" aria-describedby="mode-tun-tooltip">
-                        <span class="mode-option-copy">
-                            <strong>TUN</strong>
-                            <span>Весь трафик</span>
-                        </span>
-                        <span class="mode-option-tooltip" id="mode-tun-tooltip" role="tooltip">TUN создаёт виртуальный сетевой адаптер и направляет системный трафик через VPN. Подходит для приложений без поддержки прокси; может потребоваться разрешение администратора.</span>
-                    </button>
-                    <button id="mode-system-proxy" class="connection-mode-option" type="button" aria-pressed="false" aria-describedby="mode-system-proxy-tooltip">
-                        <span class="mode-option-copy">
-                            <strong>Системный прокси</strong>
-                            <span>Приложения с поддержкой прокси</span>
-                        </span>
-                        <span class="mode-option-tooltip" id="mode-system-proxy-tooltip" role="tooltip">Режим меняет системные настройки прокси. Через VPN идут приложения, которые используют системный прокси; остальные могут подключаться напрямую.</span>
-                    </button>
-                </div>
-            </section>
-
             <!-- Exit IP Card (Visible only when connected) -->
             <div id="exit-ip-card" class="exit-ip-card hidden">
                 <div class="exit-ip-header">
                     <span class="flag-icon" id="exit-ip-flag">🌐</span>
-                    <span class="ip-address" id="exit-ip-addr">127.0.0.1</span>
+                    <span class="ip-address" id="exit-ip-addr">IP не определён</span>
                 </div>
                 <div class="exit-ip-location" id="exit-ip-loc">Загрузка информации об IP...</div>
             </div>
@@ -159,23 +124,47 @@
                 </div>
             </div>
 
-            <div id="connection-duration-card" class="stat-card duration-card hidden">
-                <span class="stat-title">Время подключения</span>
-                <span id="stat-duration" class="stat-value">00:00:00</span>
-            </div>
-
             <!-- Tabs Navigation -->
             <div class="tab-row">
                 <button class="tab-btn active" data-tab="tab-servers">Серверы</button>
                 <button class="tab-btn" data-tab="tab-external">Внешние</button>
-                <button class="tab-btn" data-tab="tab-logs">Логи</button>
             </div>
 
+            <div class="action-row server-import">
+                <button id="btn-paste" class="action-btn" title="Вставить ссылку из буфера обмена">
+                    <svg viewBox="0 0 24 24" width="18" height="18">
+                        <path fill="currentColor" d="M19,2h-4.18C14.4,0.84,13.3,0,12,0S9.6,0.84,9.18,2H5C3.9,2,3,2.9,3,4v16c0,1.1,0.9,2,2,2h14c1.1,0,2-0.9,2-2V4 C21,2.9,20.1,2,19,2z M12,2c0.55,0,1,0.45,1,1s-0.45,1-1,1s-1-0.45-1-1S11.45,3,12,3z M19,20H5V4h2v3h10V4h2V20z"/>
+                    </svg>
+                    <span>Вставить ссылку</span>
+                </button>
+                <button id="btn-import-sub" class="action-btn" title="Импортировать подписку по ссылке">
+                    <svg viewBox="0 0 24 24" width="18" height="18">
+                        <path fill="currentColor" d="M20 6h-8l-2-2H4c-1.11 0-1.99.89-1.99 2L2 18c0 1.11.89 2 2 2h16c1.11 0 2-.89 2-2V8c0-1.11-.89-2-2-2zm-1 11h-2v2h-2v-2h-2v-2h2v-2h2v2h2v2z"/>
+                    </svg>
+                    <span>Подписки</span>
+                </button>
+            </div>
             <!-- Tab Contents -->
             <div class="tab-content-container">
                 <!-- Servers List Tab -->
                 <div id="tab-servers" class="tab-pane active">
                     <div class="explorer-toolbar">
+                        <div class="server-options">
+                            <button type="button" id="favorites-only" aria-pressed="false">★ Избранное</button>
+                            <select id="server-sort" aria-label="Сортировка">
+                                <option value="default">По умолчанию</option>
+                                <option value="quality">По рейтингу ↓</option>
+                                <option value="ping">По задержке ↑</option>
+                                <option value="speed">По скорости ↓</option>
+                                <option value="name">По имени А–Я</option>
+                            </select>
+                            <select id="server-protocol" aria-label="Протокол">
+                                <option value="">Все протоколы</option>
+                                <option>VLESS</option><option>VMess</option><option>Hysteria2</option>
+                                <option>Mieru</option><option>Naive</option><option>Trojan</option><option>SS</option>
+                            </select>
+                            <label><input id="available-only" type="checkbox"> Доступные</label>
+                        </div>
                         <div class="server-search">
                             <span>⌕</span>
                             <input id="server-search-input" type="search" placeholder="Поиск по городам и странам..." autocomplete="off">
@@ -190,7 +179,8 @@
                     <div class="tab-header">
                         <h3>Ваши серверы</h3>
                         <div class="header-actions">
-                            <button id="btn-refresh-pings" class="icon-btn-small" title="Проверить все пинги">
+                            <button id="cleanup" class="speed-test">Очистка</button>
+                            <button id="btn-refresh-pings" class="icon-btn-small" title="Проверить доступность всех серверов">
                                 <svg viewBox="0 0 24 24" width="18" height="18">
                                     <path fill="currentColor" d="M17.65,6.35C16.2,4.9,14.21,4,12,4c-4.42,0-7.99,3.58-7.99,8s3.57,8,7.99,8c3.73,0,6.84-2.55,7.73-6h-2.08 c-0.82,2.33-3.04,4-5.65,4c-3.31,0-6-2.69-6-6s2.69-6,6-6c1.66,0,3.14,0.69,4.22,1.78L13,11h7V4L17.65,6.35z"/>
                                 </svg>
@@ -222,18 +212,6 @@
                     </div>
                 </div>
 
-                <!-- Logs Tab -->
-                <div id="tab-logs" class="tab-pane">
-                    <div class="tab-header">
-                        <h3>Логи соединения</h3>
-                        <div class="header-actions">
-                            <button id="btn-copy-logs" class="text-link-btn">Копировать</button>
-                        </div>
-                    </div>
-                    <div id="logs-view" class="logs-view">
-                        <div class="log-line empty">Логи отсутствуют</div>
-                    </div>
-                </div>
             </div>
         </div>
 
@@ -249,7 +227,120 @@
                 <div style="width: 40px;"></div> <!-- Spacer -->
             </header>
 
-            <div class="settings-list">
+            <div class="settings-tabs" role="group" aria-label="Раздел настроек">
+                <button type="button" data-settings="basic" aria-pressed="true">Основные</button>
+                <button type="button" data-settings="advanced" aria-pressed="false">Расширенные</button>
+            </div>
+            <div id="basic-settings" class="settings-list">
+                <div class="setting-card theme-setting">
+                    <label class="setting-title" for="language-choice">Язык</label>
+                    <select id="language-choice"><option value="ru">Русский</option><option value="en">English</option></select>
+                </div>
+                <div class="setting-card theme-setting">
+                    <label class="setting-title" for="theme-choice">Тема</label>
+                    <select id="theme-choice">
+                        <option value="light">Светлая</option>
+                        <option value="dark">Тёмная</option>
+                        <option value="system">Как в системе</option>
+                    </select>
+                </div>
+                <div class="setting-card">
+                    <div class="setting-info">
+                        <span class="setting-title">Блокировка без VPN</span>
+                        <span class="setting-desc">Отключать интернет, если VPN неожиданно прервётся</span>
+                    </div>
+                    <div class="toggle-switch">
+                        <input type="checkbox" id="chk-kill-switch">
+                        <label for="chk-kill-switch"></label>
+                    </div>
+                </div>
+
+                <div class="setting-card">
+                    <div class="setting-info">
+                        <span class="setting-title">Автостарт при загрузке</span>
+                        <span class="setting-desc">Запускать ANARISE автоматически при запуске системы</span>
+                    </div>
+                    <div class="toggle-switch">
+                        <input type="checkbox" id="chk-autostart">
+                        <label for="chk-autostart"></label>
+                    </div>
+                </div>
+
+                <div class="setting-card">
+                    <div class="setting-info">
+                        <span class="setting-title">Сворачивать в трей</span>
+                        <span class="setting-desc">Скрывать окно при сворачивании и закрытии</span>
+                    </div>
+                    <div class="toggle-switch">
+                        <input type="checkbox" id="chk-minimize-to-tray" checked>
+                        <label for="chk-minimize-to-tray"></label>
+                    </div>
+                </div>
+
+                <div class="setting-card">
+                    <div class="setting-info">
+                        <span class="setting-title">Авто-переподключение</span>
+                        <span class="setting-desc">В режиме «Авто» возможна смена сервера</span>
+                    </div>
+                    <div class="toggle-switch">
+                        <input type="checkbox" id="chk-autoreconnect" checked>
+                        <label for="chk-autoreconnect"></label>
+                    </div>
+                </div>
+
+            </div>
+            <div id="advanced-settings" class="settings-list hidden">
+                <section class="setting-card transfer">
+                    <h3 class="setting-title">Перенос настроек</h3>
+                    <p class="setting-desc">JSON без паролей, серверов и подписок. Список правил маршрутизации входит в файл.</p>
+                    <div class="transfer-actions">
+                        <button id="import-settings" class="action-btn">Импорт</button>
+                        <button id="export-settings" class="action-btn">Экспорт</button>
+                    </div>
+                </section>
+                <section class="connection-mode-control" aria-label="Режим подключения">
+                    <div class="connection-mode-heading">
+                        <span>Режим подключения</span>
+                        <span id="connection-mode-note" class="connection-mode-note">Изменение применяется при следующем подключении</span>
+                    </div>
+                    <div class="connection-mode-options" role="group" aria-label="Выберите режим подключения">
+                        <button id="mode-tun" class="connection-mode-option" type="button" aria-pressed="false" aria-describedby="mode-tun-tooltip">
+                            <span class="mode-option-copy">
+                                <strong>TUN</strong>
+                                <span>Весь трафик</span>
+                            </span>
+                            <span class="mode-option-tooltip" id="mode-tun-tooltip" role="tooltip">TUN создаёт виртуальный сетевой адаптер и направляет системный трафик через VPN. Подходит для приложений без поддержки прокси; может потребоваться разрешение администратора.</span>
+                        </button>
+                        <button id="mode-system-proxy" class="connection-mode-option" type="button" aria-pressed="false" aria-describedby="mode-system-proxy-tooltip">
+                            <span class="mode-option-copy">
+                                <strong>Системный прокси</strong>
+                                <span>Приложения с поддержкой прокси</span>
+                            </span>
+                            <span class="mode-option-tooltip" id="mode-system-proxy-tooltip" role="tooltip">Режим меняет системные настройки прокси. Через VPN идут приложения, которые используют системный прокси; остальные могут подключаться напрямую.</span>
+                        </button>
+                    </div>
+                </section>
+                <div class="setting-card-clickable" id="btn-split-tunnel">
+                    <div class="setting-info">
+                        <span class="setting-title">Обход локальной сети (Bypass LAN)</span>
+                        <span class="setting-desc">Пускать трафик локальных сетей напрямую, минуя прокси</span>
+                    </div>
+                    <div class="toggle-switch">
+                        <input type="checkbox" id="chk-bypass-lan" checked>
+                        <label for="chk-bypass-lan"></label>
+                    </div>
+                </div>
+                <details id="diagnostics"><summary>Диагностика</summary>
+                    <div class="tab-header">
+                        <h3>Логи соединения</h3>
+                        <div class="header-actions">
+                            <button id="btn-copy-logs" class="text-link-btn">Копировать</button>
+                        </div>
+                    </div>
+                    <div id="logs-view" class="logs-view">
+                        <div class="log-line empty">Логи отсутствуют</div>
+                    </div>
+                </details>
                 <div class="settings-section-title">Порты прокси</div>
 
                 <div class="setting-card">
@@ -323,63 +414,6 @@
                         <span class="setting-desc">Изменения применяются при следующем подключении. GeoSite-категории зависят от списка доменов в geosite.dat.</span>
                     </div>
                 </div>
-
-                <div class="settings-section-title">Основные</div>
-
-                <div class="setting-card">
-                    <div class="setting-info">
-                        <span class="setting-title">Блокировка без VPN</span>
-                        <span class="setting-desc">Отключать интернет, если VPN неожиданно прервётся</span>
-                    </div>
-                    <div class="toggle-switch">
-                        <input type="checkbox" id="chk-kill-switch">
-                        <label for="chk-kill-switch"></label>
-                    </div>
-                </div>
-
-                <div class="setting-card">
-                    <div class="setting-info">
-                        <span class="setting-title">Автостарт при загрузке</span>
-                        <span class="setting-desc">Запускать ANARISE автоматически при запуске системы</span>
-                    </div>
-                    <div class="toggle-switch">
-                        <input type="checkbox" id="chk-autostart">
-                        <label for="chk-autostart"></label>
-                    </div>
-                </div>
-
-                <div class="setting-card">
-                    <div class="setting-info">
-                        <span class="setting-title">Сворачивать в трей</span>
-                        <span class="setting-desc">Скрывать окно в область уведомлений при сворачивании и закрытии (Windows)</span>
-                    </div>
-                    <div class="toggle-switch">
-                        <input type="checkbox" id="chk-minimize-to-tray" checked>
-                        <label for="chk-minimize-to-tray"></label>
-                    </div>
-                </div>
-
-                <div class="setting-card">
-                    <div class="setting-info">
-                        <span class="setting-title">Авто-переподключение</span>
-                        <span class="setting-desc">Автоматически переподключаться при обрыве связи</span>
-                    </div>
-                    <div class="toggle-switch">
-                        <input type="checkbox" id="chk-autoreconnect" checked>
-                        <label for="chk-autoreconnect"></label>
-                    </div>
-                </div>
-
-                <div class="setting-card-clickable" id="btn-split-tunnel">
-                    <div class="setting-info">
-                        <span class="setting-title">Обход локальной сети (Bypass LAN)</span>
-                        <span class="setting-desc">Пускать трафик локальных сетей напрямую, минуя прокси</span>
-                    </div>
-                    <div class="toggle-switch">
-                        <input type="checkbox" id="chk-bypass-lan" checked>
-                        <label for="chk-bypass-lan"></label>
-                    </div>
-                </div>
             </div>
         </div>
 
@@ -398,13 +432,25 @@
             </div>
         </div>
 
+        <dialog id="settings-preview" aria-labelledby="preview-title">
+            <h3 id="preview-title">Применить настройки?</h3>
+            <p class="setting-desc">Проверьте параметры и правила маршрутизации. Серверы и подписки останутся без изменений.</p>
+            <pre id="settings-values"></pre>
+            <div class="dialog-actions">
+                <button class="dialog-btn text-btn" id="cancel-settings">Отмена</button>
+                <button class="dialog-btn fill-btn" id="apply-settings">Применить</button>
+            </div>
+        </dialog>
         <!-- DIALOGS -->
         <!-- Import Subscription Dialog -->
         <div id="dialog-import" class="dialog-overlay hidden">
             <div class="dialog-card">
-                <h3>Импорт подписки</h3>
-                <p class="dialog-desc">Введите URL подписки с конфигурациями (VLESS / VMess / Naive / Hysteria2):</p>
-                <input type="text" id="input-sub-url" class="dialog-input" placeholder="https://example.com/sub.txt">
+                <h3>Подписки</h3>
+                <div id="subscription-list"></div>
+                <p class="dialog-desc">Добавить подписку по ссылке</p>
+                <input type="text" id="input-sub-url" class="dialog-input" placeholder="https://example.com/sub.txt" autocomplete="off">
+                <label class="sub-auto"><input id="sub-auto" type="checkbox" checked> Обновлять каждые 6 часов</label>
+                <p class="dialog-desc">Обновления работают при открытом клиенте. При удалении подписки серверы останутся в истории.</p>
                 <div class="dialog-actions">
                     <button id="btn-dialog-cancel" class="dialog-btn text-btn">Отмена</button>
                     <button id="btn-dialog-import" class="dialog-btn fill-btn" disabled>Импорт</button>
@@ -428,6 +474,8 @@
         <div id="toast-container" class="toast-container"></div>
 
     </div>
+    <dialog id="server-menu"></dialog>
+    <script src="i18n.js" charset="UTF-8"></script>
     <script src="app.js" charset="UTF-8"></script>
 </body>
 </html>

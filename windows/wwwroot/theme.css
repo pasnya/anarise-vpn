@@ -1,0 +1,76 @@
+.theme-setting select, #settings-values {
+    padding:9px 12px;
+    color:var(--color-text-primary);
+    background:var(--color-background);
+    border:1px solid var(--color-surface-border);
+    border-radius:9px;
+}
+.theme-setting select { cursor:pointer; font-size:13px; }
+.transfer { flex-direction:column; align-items:stretch; gap:8px; }
+.transfer-actions { display:flex; gap:8px; }
+.transfer-actions button { height:36px; }
+#settings-preview {
+    margin:auto; width:min(420px,92vw); max-height:92vh;
+    background:var(--color-surface); color:var(--color-text-primary);
+    border:1px solid var(--color-surface-border); border-radius:16px; padding:18px;
+}
+#settings-preview::backdrop { background:rgba(0,12,10,.52); }
+#settings-preview p { margin:10px 0; }
+#settings-values { max-height:44vh; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:13px/1.65 Inter,sans-serif; }
+:root[data-theme=dark] {
+    color-scheme:dark;
+    --color-background:#101917;
+    --color-surface:#1a2724;
+    --color-surface-hover:#233631;
+    --color-surface-border:#344740;
+    --color-text-primary:#e5f1ec;
+    --color-text-secondary:#acbfb7;
+    --color-primary:#7fdbc5;
+    --color-primary-dark:#64c7b0;
+    --color-secondary:#7fdbc5;
+    --color-success:#86dfbc;
+    --color-warning:#ffc27b;
+    --color-error:#ff968b;
+}
+[data-theme=dark] #screen-main > .header,
+[data-theme=dark] #screen-settings,
+[data-theme=dark] #screen-settings .header { background:var(--color-background); border-color:var(--color-surface-border); }
+[data-theme=dark] :is(.variant-sidebar,.sidebar-status,.connect-btn,.active-server-card,.server-card,
+    .stat-card,.setting-card,.action-btn,.region-filter,.server-search,.server-options select,.server-options button,
+    .connection-mode-option,.mode-option-tooltip,.dialog-card,.settings-tabs button[aria-pressed=true]),
+[data-theme=dark] #advanced-settings .connection-mode-control,
+[data-theme=dark] #diagnostics, [data-theme=dark] #dialog-import .dialog-card {
+    background:var(--color-surface); border-color:var(--color-surface-border); color:var(--color-text-primary);
+}
+[data-theme=dark] :is(.sidebar-brand,.tab-row,.server-options,#subscription-list > div) { border-color:var(--color-surface-border); }
+[data-theme=dark] :is(.tab-header h3,.server-name,.card-value,.stat-value,.sidebar-status strong,.server-search input,.zen-headline,.mode-option-copy strong) { color:var(--color-text-primary); }
+[data-theme=dark] :is(.settings-tabs button,.sidebar-caption,.sidebar-footer,.sidebar-nav-item,.sidebar-status span:not(.sidebar-status-dot),
+    .tab-btn,.zen-subline,.connection-mode-note,.connection-mode-heading,.mode-option-copy > span,.card-title,
+    .stat-title,.server-meta,.server-options label,.settings-section-title,.server-card .favorite) { color:var(--color-text-secondary); }
+[data-theme=dark] .server-search input::placeholder { color:var(--color-text-secondary); }
+[data-theme=dark] :is(.settings-tabs,.setting-input,.geo-routing-select,.geo-routing-select option,.geo-rule-item),
+[data-theme=dark] #dialog-import .dialog-input {
+    background:#111e1b; color:var(--color-text-primary); border-color:var(--color-surface-border);
+}
+[data-theme=dark] :is(.sidebar-nav-item.active,.sidebar-nav-item:hover,.zen-status-badge,.card-icon,.speed-test,
+    .region-filter.active,.region-filter:hover,.server-card.selected,.server-card:hover,.active-server-card:hover,
+    .action-btn:hover,.connection-mode-option[aria-pressed=true],.connection-mode-option:hover:not(:disabled)),
+[data-theme=dark] #screen-main .exit-ip-card,[data-theme=dark] #btn-smart {
+    background:#203d35; border-color:#3e685c; color:var(--color-primary);
+}
+[data-theme=dark] :is(.brand-name,.sidebar-product,.tab-btn.active,.icon-btn,.connect-btn:not(.connected),.card-action-hint,
+    .server-card .quality-score,.server-card.selected .server-name,.status-text,.settings-tabs button[aria-pressed=true],
+    #connection-duration-card,#diagnostics summary,#subscription-list button) { color:var(--color-primary); }
+[data-theme=dark] :is(.connect-btn.connected,.server-options button[aria-pressed=true]),
+[data-theme=dark] #dialog-import .dialog-btn.fill-btn { background:var(--color-primary); color:#102c25; border-color:transparent; }
+[data-theme=dark] #dialog-import .dialog-btn.fill-btn:disabled { background:#30443f; color:var(--color-text-secondary); }
+[data-theme=dark] :is(.connect-btn.error,.status-text.error,#subscription-list button:last-child) { color:var(--color-error); }
+[data-theme=dark] :is(.connect-btn.connecting,.status-text.connecting,.server-card .favorite[aria-pressed=true]) { color:var(--color-warning); }
+[data-theme=dark] .connect-btn:hover { border-color:currentColor; }
+[data-theme=dark] .server-options :is(select,button) { color:var(--color-text-primary); }
+[data-theme=dark] .toggle-switch input:checked + label { background:#307e6a; }
+
+[data-theme=dark] .toggle-switch input:checked + label:before { background:#e5f1ec; }
+[data-theme=dark] .geo-add-rule { color:#102c25; }
+[data-theme=dark] #screen-main .connect-btn.connected { color:#102c25; }
+[data-theme=dark] .server-options button[aria-pressed=true] { color:#102c25; }

@@ -15,6 +15,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="..\windows\SettingsProfile.cs" Link="SettingsProfile.cs" />
+    <Compile Include="..\windows\Subscriptions.cs" Link="Subscriptions.cs" />
+    <Compile Include="..\windows\ServerLibrary.cs" Link="ServerLibrary.cs" />
+    <Compile Include="..\windows\ConnectionQuality.cs" Link="ConnectionQuality.cs" />
+    <Compile Include="..\windows\SmartConnection.cs" Link="SmartConnection.cs" />
     <Compile Include="..\windows\LinkParser.cs" Link="LinkParser.cs" />
     <Compile Include="..\windows\ServerProbe.cs" Link="ServerProbe.cs" />
     <Compile Include="..\windows\ExternalConfigScanner.cs" Link="ExternalConfigScanner.cs" />

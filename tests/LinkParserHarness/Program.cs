@@ -186,7 +186,157 @@ return 0;
 
 static async Task<int> RunProbeTests()
 {
-    void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine($"PASS {name}"); }
+    int passed = 0;
+    void Check(bool ok, string name) { if (!ok) throw new Exception(name); passed++; Console.WriteLine($"PASS {name}"); }
+    var smart = new SmartConnection();
+    var tried = new List<string>();
+    string[] history = ["limited", "slow", "fast", "fast", "offline", "last"];
+    Task<ServerProbeResult> Probe(string link) => Task.FromResult<ServerProbeResult>(link switch
+    {
+        "limited" => new(ProbeStatus.Limited, 1),
+        "offline" => new(ProbeStatus.Timeout),
+        "slow" => new(ProbeStatus.Verified, 100),
+        _ => new(ProbeStatus.Verified, 20)
+    });
+    Task<bool> Start(string link) { tried.Add(link); return Task.FromResult(link != "fast"); }
+    await smart.RunAsync(history, Probe, Start, _ => {});
+    Check(tried.SequenceEqual(["fast", "slow"]), "smart-ranking-and-fallback");
+    await smart.RunAsync(history, Probe, Start, _ => {}, resume: true);
+    Check(tried.Last() == "limited", "smart-reserve");
+    await smart.RunAsync(history, Probe, Start, _ => {}, resume: true);
+    Check(tried.Last() == "last" && tried.Count == 4, "smart-next-batch");
+    await smart.RunAsync(history, link => { smart.Cancel(); return Probe(link); }, Start, _ => {});
+    Check(!smart.Active && tried.Count == 4, "smart-cancel");
+    await smart.RunAsync(["offline"], Probe, Start, _ => {});
+    Check(!smart.Active && tried.Count == 4, "smart-offline");
+    var tmp = Directory.CreateTempSubdirectory("anarise-quality-");
+    try
+    {
+        JsonElement libraryState = default;
+        void Capture(object message) => libraryState = JsonSerializer.SerializeToElement(message);
+        const string favorite = "vless://test@example.org:443#Sample";
+        new ServerLibrary(tmp.FullName, Capture).Sync([], favorite);
+        var library = new ServerLibrary(tmp.FullName, Capture);
+        library.Sync([]);
+        Check(libraryState.GetProperty("favorites")[0].GetString() == favorite &&
+            !File.ReadAllText(Path.Combine(tmp.FullName, "favorites.dat")).Contains(favorite), "favorite-secure-reload");
+        const string alias = "vless://test@example.org:443#New";
+        const string otherKey = "vless://other@example.org:443#New";
+        List<string> entries = [alias, favorite, otherKey];
+        Check(library.Candidates(entries, otherKey, true).SequenceEqual([alias]), "duplicate-preserves-favorite-and-credentials");
+        Check(library.Candidates(entries, alias, true).Length == 0, "duplicate-preserves-selected");
+        List<string>? cleaned = null;
+        void Cleanup(string cmd) => library.Cleanup(cmd, entries, "", value => cleaned = value, _ => {}, false);
+        library.Checked(otherKey, ProbeStatus.EngineStartFailed);
+        library.Checked(otherKey, ProbeStatus.Timeout);
+        Check(library.Candidates(entries, "", false).Length == 0, "local-failure-excluded");
+        library.Checked(otherKey, ProbeStatus.NetworkError);
+        Cleanup("findUnavailable");
+        Check(cleaned == null && libraryState.GetProperty("links")[0].GetString() == otherKey, "cleanup-preview");
+        library.Checked(otherKey, ProbeStatus.Limited);
+        Cleanup("confirmCleanup");
+        Check(cleaned == null, "recovered-server-kept");
+        Cleanup("findDuplicates");
+        Cleanup("cancelCleanup");
+        Cleanup("confirmCleanup");
+        Check(cleaned == null, "cleanup-cancel");
+        Cleanup("findDuplicates");
+        library.Sync(entries, alias);
+        Cleanup("confirmCleanup");
+        Check(cleaned == null, "new-favorite-kept");
+        library.Sync(entries, alias);
+        Cleanup("findDuplicates");
+        Cleanup("confirmCleanup");
+        Check(cleaned != null && cleaned.SequenceEqual([favorite, otherKey]), "confirmed-duplicates-only");
+        library.Sync([], favorite);
+        Check(libraryState.GetProperty("favorites").GetArrayLength() == 0, "favorite-remove");
+        const string source = "https://example.org/sub?key=secret";
+        const string first = "vless://00000000-0000-4000-8000-000000000001@example.com:443?security=tls#A";
+        const string second = "vless://00000000-0000-4000-8000-000000000002@example.com:443?security=tls#B";
+        List<string> saved = ["manual"];
+        var payload = first + "\n" + first;
+        int requests = 0;
+        Subscriptions NewManager() => new(tmp.FullName, () => saved, links => saved = links, Capture,
+            _ => { requests++; return Task.FromResult(payload); });
+        var feeds = NewManager();
+        await feeds.RunAsync("importSubscription", source);
+        Check(saved.SequenceEqual(["manual", first]) &&
+            !File.ReadAllText(Path.Combine(tmp.FullName, "subscriptions.dat")).Contains(source), "subscription-import-dedup");
+        var feedId = libraryState.GetProperty("feeds")[0].GetProperty("id").GetString();
+        feeds = NewManager();
+        await feeds.RunAsync("due");
+        Check(requests == 1, "subscription-reload-not-due");
+        var feedPath = Path.Combine(tmp.FullName, "subscriptions.dat");
+        if (!SecureStorage.TryRead(feedPath, out var savedJson)) throw new IOException();
+        var staleFeed = System.Text.Json.Nodes.JsonNode.Parse(savedJson)!;
+        staleFeed["Feeds"]![0]!["Updated"] = 0;
+        SecureStorage.Write(feedPath, staleFeed.ToJsonString());
+        feeds = NewManager();
+        await feeds.RunAsync("due");
+        Check(requests == 2, "subscription-auto-refresh-overdue");
+        payload = "<html>login</html>";
+        await feeds.RunAsync("refreshSubscription", feedId);
+        Check(saved.SequenceEqual(["manual", first]) && libraryState.GetProperty("feeds")[0].GetProperty("failed").GetBoolean(),
+            "subscription-preserve-on-error");
+        payload = Convert.ToBase64String(Encoding.UTF8.GetBytes(second));
+        await feeds.RunAsync("refreshSubscription", feedId);
+        Check(saved.SequenceEqual(["manual", second]), "subscription-rotate-credentials");
+        await feeds.RunAsync("toggleSubscription", feedId);
+        Check(!libraryState.GetProperty("feeds")[0].GetProperty("enabled").GetBoolean(), "subscription-disable");
+        await feeds.RunAsync("forgetSubscription", feedId);
+        Check(saved.Contains(second) && libraryState.GetProperty("feeds").GetArrayLength() == 0, "subscription-forget");
+        using var valid = new HttpClient(new DownloadHandler(2_000_000));
+        using var truncated = new HttpClient(new DownloadHandler(1024));
+        Check((await ServerProbe.DownloadTestAsync(valid)).Mbps > 0, "download-speed");
+        Check((await ServerProbe.DownloadTestAsync(truncated)).Mbps == null, "download-reject-short");
+        var mobile = SettingsProfile.Decode("""{"format":"anarise-settings","version":1,"theme":"dark","killSwitch":true,"autostart":false,"autoreconnect":true,"geoRoutingRules":"geoip:ru=direct","excludedApps":["org.example.app"],"proxyPassword":"secret"}""");
+        Check(mobile.Theme == "dark" && !mobile.Encode().Contains("secret") && !mobile.Encode().Contains("excludedApps"), "mobile-profile");
+        var ports = new DesktopOptions { Mode = "tun", SocksPort = 1080, HttpPort = 8080, BypassLan = true, ProxyAuthEnabled = false };
+        var profile = mobile with { Desktop = ports };
+        Check(SettingsProfile.Decode(profile.Encode()) == profile, "desktop-roundtrip");
+        foreach (var invalid in new[] { profile with { Version = 2 }, profile with { Desktop = ports with { SocksPort = 8080 } } })
+        {
+            try { invalid.Validated(); throw new Exception("accepted invalid settings"); }
+            catch (InvalidDataException) { Check(true, "invalid-profile"); }
+        }
+        var transfer = new SettingsTransfer(Capture);
+        SettingsProfile? applied = null;
+        void Transfer(string action, bool busy = false) => transfer.Run(action, _ => Path.Combine(tmp.FullName, "profile.json"), () => profile, value => applied = value, busy);
+        Transfer("exportSettings");
+        Transfer("importSettings");
+        Check(applied == null && libraryState.GetProperty("action").GetString() == "settingsPreview", "preview");
+        Transfer("cancelSettings");
+        Transfer("applySettings");
+        Check(applied == null, "cancel-profile");
+        Transfer("importSettings");
+        Transfer("applySettings", true);
+        Check(applied == null, "busy-profile");
+        Transfer("importSettings");
+        Transfer("applySettings");
+        Check(applied == profile, "confirm-profile");
+
+        var quality = new ConnectionQuality(tmp.FullName);
+        quality.Record("fast", false);
+        var sample = new ConnectionQuality(tmp.FullName).Read("fast");
+        Check(sample.Failure == 1 && sample.Penalty == 250 && sample.Add(true).Penalty < sample.Penalty,
+            "quality-persistent-decay");
+        var monitored = new SmartConnection(quality);
+        tried.Clear();
+        await monitored.RunAsync(["fast", "slow"], Probe, Start, _ => {});
+        Check(tried.SequenceEqual(["slow"]), "quality-penalty-ranking");
+        int checks = 0, switches = 0;
+        await monitored.MonitorAsync("slow", _ => Task.FromResult(++checks == 3),
+            () => true, _ => {}, () => switches++, 1).WaitAsync(TimeSpan.FromSeconds(3));
+        Check(checks == 6 && switches == 1, "monitor-consecutive-failures");
+        checks = 0;
+        await monitored.MonitorAsync("slow", _ =>
+        {
+            if (++checks == 5) monitored.Cancel();
+            return Task.FromResult(false);
+        }, () => false, _ => {}, () => switches++, 1).WaitAsync(TimeSpan.FromSeconds(3));
+        Check(checks == 5 && switches == 1, "monitor-disabled-and-cancelled");
+    }
+    finally { tmp.Delete(true); }
     Check(ServerProbe.IsExpectedResponse(ServerProbe.Targets[0], 204, "") && !ServerProbe.IsExpectedResponse(ServerProbe.Targets[0], 200, "<html>portal</html>") && !ServerProbe.IsExpectedResponse(ServerProbe.Targets[0], 302, ""), "strict-http-response");
     Check(ServerProbe.IsExpectedResponse(ServerProbe.Targets[2], 200, "success\n") && !ServerProbe.IsExpectedResponse(ServerProbe.Targets[2], 200, "wrong"), "expected-body");
     Check(ServerProbe.EvaluateSuccess(new[] { "a", "b" }, new long[] { 20, 40 }, false)?.Status == ProbeStatus.Verified, "two-targets");
@@ -207,7 +357,7 @@ static async Task<int> RunProbeTests()
     Check(ExternalSources.Interleave(new[] { new List<string> { vless + "#a", "hy2://one" }, new List<string> { vless + "#b", "vmess://two" } }).SequenceEqual(new[] { vless + "#a", "hy2://one", "vmess://two" }), "source-interleave-dedup");
     var probe = new ServerProbe(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString()), Path.GetTempPath());
     Check((await probe.CheckAsync(vless)).Status == ProbeStatus.MissingEngine && !(new ServerProbeResult(ProbeStatus.EngineStartFailed)).IsUsable, "local-errors-not-dead-servers");
-    Console.WriteLine("Probe/source tests: 11/11 passed");
+    Console.WriteLine($"Probe/source tests: {passed}/{passed} passed");
     return 0;
 }
 
@@ -331,3 +481,13 @@ static int Fail(string message)
 }
 
 readonly record struct SmokeCase(string Name, string Link, string ExpectedProtocol, int ExpectedPort);
+
+sealed class DownloadHandler(int size) : HttpMessageHandler
+{
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+    {
+        var body = new ByteArrayContent(new byte[size]);
+        body.Headers.ContentType = new("application/octet-stream");
+        return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = body });
+    }
+}

@@ -1,5 +1,7 @@
 package io.github.pasnya.anarise.ui.screens
 
+import io.github.pasnya.anarise.tr
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -19,30 +21,30 @@ import androidx.compose.ui.unit.sp
 import io.github.pasnya.anarise.MainViewModel
 import io.github.vyomtunnel.sdk.utils.GeoRouting
 
-private val MATCHER_KINDS = listOf("geosite" to "Сайты", "geoip" to "IP-адреса")
+private val MATCHER_KINDS get() = listOf("geosite" to tr("Сайты", "Sites"), "geoip" to tr("IP-адреса", "IP addresses"))
 
-private val SITE_CATEGORIES = listOf(
-    "category-ru" to "Российские сайты",
-    "category-ads-all" to "Реклама и трекеры",
+private val SITE_CATEGORIES get() = listOf(
+    "category-ru" to tr("Российские сайты", "Russian sites"),
+    "category-ads-all" to tr("Реклама и трекеры", "Ads and trackers"),
     "google" to "Google",
     "telegram" to "Telegram",
     "netflix" to "Netflix",
-    "cn" to "Китайские сайты"
+    "cn" to tr("Китайские сайты", "Chinese sites")
 )
 
-private val IP_CATEGORIES = listOf(
-    "ru" to "Россия",
-    "ir" to "Иран",
-    "cn" to "Китай",
-    "us" to "США",
-    "private" to "Локальная сеть",
+private val IP_CATEGORIES get() = listOf(
+    "ru" to tr("Россия", "Russia"),
+    "ir" to tr("Иран", "Iran"),
+    "cn" to tr("Китай", "China"),
+    "us" to tr("США", "USA"),
+    "private" to tr("Локальная сеть", "Local network"),
     "telegram" to "Telegram"
 )
 
-private val ACTIONS = listOf(
-    "direct" to "Напрямую",
-    "proxy" to "Через VPN",
-    "block" to "Заблокировать"
+private val ACTIONS get() = listOf(
+    "direct" to tr("Напрямую", "Direct"),
+    "proxy" to tr("Через VPN", "Via VPN"),
+    "block" to tr("Заблокировать", "Block")
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -69,12 +71,12 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Гео-маршрутизация", fontWeight = FontWeight.Bold) },
+                title = { Text(tr("Гео-маршрутизация", "Geo routing"), fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Назад",
+                            contentDescription = tr("Назад", "Back"),
                             tint = MaterialTheme.colorScheme.secondary
                         )
                     }
@@ -95,15 +97,15 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
-                text = "Правила решают, что идёт через VPN, что напрямую, а что отбрасывается. " +
-                    "Они проверяются сверху вниз; пустой список отправляет весь внешний трафик через туннель.",
+                text = tr("Правила решают, что идёт через VPN, что напрямую, а что отбрасывается. ", "Rules decide which traffic uses the VPN, connects directly or gets blocked. ") +
+                    tr("Они проверяются сверху вниз; пустой список отправляет весь внешний трафик через туннель.", "Rules are checked in order. An empty list sends all external traffic through the tunnel."),
                 fontSize = 13.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = "Работает для конфигураций на движке Xray (VLESS, VMess, Trojan). " +
-                    "Hysteria2 и Mieru ведут весь трафик через свой сервер. " +
-                    "Изменения применяются при следующем подключении.",
+                text = tr("Работает для конфигураций на движке Xray (VLESS, VMess, Trojan). ", "Supported by Xray configurations (VLESS, VMess, Trojan). ") +
+                    tr("Hysteria2 и Mieru ведут весь трафик через свой сервер. ", "Hysteria2 and Mieru route all traffic through their own server. ") +
+                    tr("Изменения применяются при следующем подключении.", "Changes apply on the next connection."),
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -117,10 +119,10 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Новое правило", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text(tr("Новое правило", "New rule"), fontWeight = FontWeight.Bold, fontSize = 15.sp)
 
                     ChoiceRow(
-                        label = "Что сопоставлять",
+                        label = tr("Что сопоставлять", "Match"),
                         options = MATCHER_KINDS,
                         selected = kind,
                         onSelect = {
@@ -129,13 +131,13 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         }
                     )
                     ChoiceRow(
-                        label = "Категория",
+                        label = tr("Категория", "Category"),
                         options = categories,
                         selected = category,
                         onSelect = { category = it }
                     )
                     ChoiceRow(
-                        label = "Действие",
+                        label = tr("Действие", "Action"),
                         options = ACTIONS,
                         selected = action,
                         onSelect = { action = it }
@@ -147,13 +149,13 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Добавить правило")
+                        Text(tr("Добавить правило", "Add rule"))
                     }
 
                     HorizontalDivider()
 
                     Text(
-                        "Своя категория, которой нет в списке:",
+                        tr("Своя категория, которой нет в списке:", "Custom category"),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -174,7 +176,7 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                         },
                         modifier = Modifier.align(Alignment.End)
                     ) {
-                        Text("Добавить вручную")
+                        Text(tr("Добавить вручную", "Add manually"))
                     }
                 }
             }
@@ -184,7 +186,7 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
             }
 
             Text(
-                text = "Правила (${rules.size} из ${GeoRouting.MAX_RULES})",
+                text = tr("Правила (${rules.size} из ${GeoRouting.MAX_RULES})", "Rules (${rules.size} of ${GeoRouting.MAX_RULES})"),
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp,
                 color = MaterialTheme.colorScheme.primary
@@ -192,7 +194,7 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
 
             if (rules.isEmpty()) {
                 Text(
-                    "Пока ни одного правила — весь трафик идёт через VPN.",
+                    tr("Пока ни одного правила — весь трафик идёт через VPN.", "No rules yet. All traffic uses the VPN."),
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -221,7 +223,7 @@ fun GeoRoutingScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                             }) {
                                 Icon(
                                     Icons.Default.Delete,
-                                    contentDescription = "Удалить правило",
+                                    contentDescription = tr("Удалить правило", "Remove rule"),
                                     tint = MaterialTheme.colorScheme.error
                                 )
                             }
@@ -258,9 +260,9 @@ private fun ChoiceRow(
 private fun describe(rule: GeoRouting.Rule): String {
     val value = rule.matcher.substringAfter(":")
     val subject = if (rule.matcher.startsWith("geoip:")) {
-        IP_CATEGORIES.firstOrNull { it.first == value }?.second ?: "IP-адреса: $value"
+        IP_CATEGORIES.firstOrNull { it.first == value }?.second ?: tr("IP-адреса: $value", "IP addresses: $value")
     } else {
-        SITE_CATEGORIES.firstOrNull { it.first == value }?.second ?: "Сайты: $value"
+        SITE_CATEGORIES.firstOrNull { it.first == value }?.second ?: tr("Сайты: $value", "Sites: $value")
     }
     val verb = ACTIONS.firstOrNull { it.first == rule.outboundTag }?.second ?: rule.outboundTag
     return "$subject — $verb"

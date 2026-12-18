@@ -58,6 +58,7 @@ object VyomVpnManager {
      * Interface for the host application to receive updates.
      */
     interface VyomListener {
+        fun onSmartServer(id: String) {}
         fun onStateChanged(state: VyomState)
         fun onTrafficUpdate(up: Long, down: Long)
         fun onLogReceived(message: String)
@@ -126,7 +127,7 @@ object VyomVpnManager {
      * and starting an activity or service — can fail on a real device, so the whole
      * body is guarded: the user gets a message instead of a crash.
      */
-    fun connectWithPermission(activity: Activity, input: String) {
+    fun connectWithPermission(activity: Activity, input: String, smart: List<String> = emptyList()) {
         try {
             val finalConfig = try {
                 if (input.trim().startsWith("{")) input
@@ -153,10 +154,10 @@ object VyomVpnManager {
             if (vpnIntent != null || !hasNotificationPermission) {
                 saveConfig(activity, finalConfig)
                 activity.startActivity(
-                    Intent(activity, VyomPermissionActivity::class.java)
+                    Intent(activity, VyomPermissionActivity::class.java).putStringArrayListExtra("smart", ArrayList(smart))
                 )
             } else {
-                start(activity, finalConfig)
+                start(activity, finalConfig, smart)
             }
         } catch (e: Throwable) {
             VyomLogger.e(activity, "Connect failed", e)
@@ -171,13 +172,14 @@ object VyomVpnManager {
      * receiver, where a foreground-service start can be rejected by the system; such a
      * refusal is reported as an ERROR state rather than crashing the caller.
      */
-    fun start(context: Context, configJson: String) {
+    fun start(context: Context, configJson: String, smart: List<String> = emptyList()) {
         try {
             saveConfig(context, configJson)
             setVpnShouldRun(context, true)
 
             val intent = Intent(context, VyomVpnService::class.java).apply {
                 action = "START_VPN"
+                putStringArrayListExtra("smart", ArrayList(smart))
                 putExtra(VyomVpnService.EXTRA_CONFIG, configJson)
                 putExtra(VyomVpnService.NOTIF_TITLE, notificationConfig.title)
                 putExtra(VyomVpnService.NOTIF_CONTENT, notificationConfig.content)
@@ -260,7 +262,7 @@ object VyomVpnManager {
 
     fun verifyConfigTraffic(context: Context, link: String): Boolean = probeConfigTraffic(context, link).isUsable
 
-    fun probeConfigTraffic(context: Context, link: String): TrafficProbeResult = synchronized(configVerificationLock) {
+    fun probeConfigTraffic(context: Context, link: String, speed: Boolean = false): TrafficProbeResult = synchronized(configVerificationLock) {
         if (currentState == VyomState.CONNECTED || currentState == VyomState.CONNECTING || currentState == VyomState.STOPPING)
             return@synchronized TrafficProbeResult(TrafficProbeStatus.BUSY)
         // A fixed SOCKS listener is shared with the VPN service. Never test
@@ -311,55 +313,7 @@ object VyomVpnManager {
             }
             if (!ready) return@synchronized TrafficProbeResult(TrafficProbeStatus.ENGINE_START_FAILED)
 
-            val endpoints = listOf(
-                Triple("https://www.gstatic.com/generate_204", 204, ""),
-                Triple("https://cp.cloudflare.com/generate_204", 204, ""),
-                Triple("https://detectportal.firefox.com/success.txt", 200, "success")
-            )
-            val passed = mutableSetOf<String>()
-            val delays = mutableListOf<Long>()
-            var lastFailure = TrafficProbeStatus.NETWORK_ERROR
-            for (attempt in 0..1) {
-                val tasks = endpoints.map { target -> java.util.concurrent.Callable {
-                    val proxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS_PORT))
-                    val timer = android.os.SystemClock.elapsedRealtime()
-                    val connection = java.net.URL(target.first).openConnection(proxy) as java.net.HttpURLConnection
-                    connection.connectTimeout = 4000; connection.readTimeout = 4000
-                    connection.instanceFollowRedirects = false; connection.useCaches = false
-                    connection.setRequestProperty("Cache-Control", "no-cache, no-store")
-                    try {
-                        val code = connection.responseCode
-                        var body = ""
-                        if (code == 200) {
-                            connection.inputStream.use { input ->
-                                val bytes = ByteArray(65)
-                                var total = 0
-                                while (total < bytes.size) {
-                                    val read = input.read(bytes, total, bytes.size - total)
-                                    if (read < 0) break
-                                    total += read
-                                }
-                                body = String(bytes, 0, total, Charsets.UTF_8).trim()
-                            }
-                        }
-                        val ok = TrafficProbeResult.expectedResponse(target.second, target.third, code, body)
-                        Triple(target.first, if (ok) android.os.SystemClock.elapsedRealtime() - timer else -1L,
-                            if (ok) TrafficProbeStatus.VERIFIED else TrafficProbeStatus.UNEXPECTED_RESPONSE)
-                    } catch (_: java.net.SocketTimeoutException) { Triple(target.first, -1L, TrafficProbeStatus.TIMEOUT) }
-                    catch (_: Exception) { Triple(target.first, -1L, TrafficProbeStatus.NETWORK_ERROR) }
-                    finally { connection.disconnect() }
-                } }
-                val futures = probeExecutor.invokeAll(tasks, 9, java.util.concurrent.TimeUnit.SECONDS)
-                for (future in futures) {
-                    if (future.isCancelled) { lastFailure = TrafficProbeStatus.TIMEOUT; continue }
-                    val (url, latency, status) = future.get()
-                    if (latency >= 0) { passed.add(url); delays.add(latency) } else lastFailure = status
-                }
-                val success = TrafficProbeResult.evaluateSuccess(passed, delays, attempt == 1)
-                if (success != null) return@synchronized success
-                Thread.sleep(150)
-            }
-            TrafficProbeResult(lastFailure)
+            if (speed) measureDownload() else checkActiveTraffic()
         } catch (_: UnsatisfiedLinkError) {
             TrafficProbeResult(TrafficProbeStatus.MISSING_ENGINE)
         } catch (_: Exception) {
@@ -370,6 +324,95 @@ object VyomVpnManager {
             }
         }
     }
+    private fun measureDownload(): TrafficProbeResult {
+        val size = TrafficProbeResult.DOWNLOAD_SIZE
+        val proxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS_PORT))
+        val connection = java.net.URL("https://speed.cloudflare.com/__down?bytes=$size")
+            .openConnection(proxy) as java.net.HttpURLConnection
+        connection.connectTimeout = 8000
+        connection.readTimeout = 5000
+        connection.useCaches = false
+        connection.instanceFollowRedirects = false
+        connection.setRequestProperty("Accept-Encoding", "identity")
+        connection.setRequestProperty("Cache-Control", "no-cache, no-store")
+        val start = android.os.SystemClock.elapsedRealtimeNanos()
+        try {
+            if (connection.responseCode != 200 || connection.contentType?.substringBefore(';') != "application/octet-stream")
+                return TrafficProbeResult(TrafficProbeStatus.UNEXPECTED_RESPONSE)
+            var total = 0
+            connection.inputStream.use { input ->
+                val bytes = ByteArray(32768)
+                while (total <= size) {
+                    if (android.os.SystemClock.elapsedRealtimeNanos() - start > 20_000_000_000L)
+                        return TrafficProbeResult(TrafficProbeStatus.TIMEOUT)
+                    val n = input.read(bytes, 0, minOf(bytes.size, size + 1 - total))
+                    if (n < 0) break
+                    total += n
+                }
+            }
+            if (total != size) return TrafficProbeResult(TrafficProbeStatus.UNEXPECTED_RESPONSE)
+            val nanos = android.os.SystemClock.elapsedRealtimeNanos() - start
+            return TrafficProbeResult.downloadResult(total, nanos)
+        } catch (_: java.net.SocketTimeoutException) {
+            return TrafficProbeResult(TrafficProbeStatus.TIMEOUT)
+        } catch (_: Exception) {
+            return TrafficProbeResult(TrafficProbeStatus.NETWORK_ERROR)
+        } finally { connection.disconnect() }
+    }
+
+    internal fun checkActiveTraffic(monitor: Boolean = false): TrafficProbeResult {
+        val endpoints = listOf(
+            Triple("https://www.gstatic.com/generate_204", 204, ""),
+            Triple("https://cp.cloudflare.com/generate_204", 204, ""),
+            Triple("https://detectportal.firefox.com/success.txt", 200, "success")
+        )
+        val passed = mutableSetOf<String>()
+        val delays = mutableListOf<Long>()
+        var lastFailure = TrafficProbeStatus.NETWORK_ERROR
+        for (attempt in 0..(if (monitor) 0 else 1)) {
+            val tasks = endpoints.map { target -> java.util.concurrent.Callable {
+                val proxy = java.net.Proxy(java.net.Proxy.Type.SOCKS, java.net.InetSocketAddress("127.0.0.1", LOCAL_SOCKS_PORT))
+                val timer = android.os.SystemClock.elapsedRealtime()
+                val connection = java.net.URL(target.first).openConnection(proxy) as java.net.HttpURLConnection
+                connection.connectTimeout = 4000; connection.readTimeout = 4000
+                connection.instanceFollowRedirects = false; connection.useCaches = false
+                connection.setRequestProperty("Cache-Control", "no-cache, no-store")
+                try {
+                    val code = connection.responseCode
+                    var body = ""
+                    if (code == 200) {
+                        connection.inputStream.use { input ->
+                            val bytes = ByteArray(65)
+                            var total = 0
+                            while (total < bytes.size) {
+                                val read = input.read(bytes, total, bytes.size - total)
+                                if (read < 0) break
+                                total += read
+                            }
+                            body = String(bytes, 0, total, Charsets.UTF_8).trim()
+                        }
+                    }
+                    val ok = TrafficProbeResult.expectedResponse(target.second, target.third, code, body)
+                    Triple(target.first, if (ok) android.os.SystemClock.elapsedRealtime() - timer else -1L,
+                        if (ok) TrafficProbeStatus.VERIFIED else TrafficProbeStatus.UNEXPECTED_RESPONSE)
+                } catch (_: java.net.SocketTimeoutException) { Triple(target.first, -1L, TrafficProbeStatus.TIMEOUT) }
+                catch (_: Exception) { Triple(target.first, -1L, TrafficProbeStatus.NETWORK_ERROR) }
+                finally { connection.disconnect() }
+            } }
+            val futures = probeExecutor.invokeAll(tasks, 9, java.util.concurrent.TimeUnit.SECONDS)
+            for (future in futures) {
+                if (future.isCancelled) { lastFailure = TrafficProbeStatus.TIMEOUT; continue }
+                val (url, latency, status) = future.get()
+                if (latency >= 0) { passed.add(url); delays.add(latency) } else lastFailure = status
+            }
+            if (monitor && passed.isNotEmpty()) return TrafficProbeResult(TrafficProbeStatus.VERIFIED, delays.min())
+            val success = TrafficProbeResult.evaluateSuccess(passed, delays, attempt == 1)
+            if (success != null) return success
+            Thread.sleep(150)
+        }
+        return TrafficProbeResult(lastFailure)
+    }
+
     // --- LISTENERS & IPC (Inter-Process Communication) ---
 
     fun registerListener(context: Context, listener: VyomListener) {
@@ -385,6 +428,9 @@ object VyomVpnManager {
                         ACTION_VPN_STATE -> {
                             val stateName = intent.getStringExtra("STATE") ?: return
                             val state = VyomState.entries.firstOrNull { it.name == stateName } ?: return
+                            intent.getStringExtra("smartId")?.let { id ->
+                                vpnListeners.forEach { runCatching { it.onSmartServer(id) } }
+                            }
                             currentState = state
                             vpnListeners.forEach { runCatching { it.onStateChanged(state) } }
                         }
@@ -453,7 +499,14 @@ object VyomVpnManager {
         else excludedApps.add(packageName)
 
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-            .putStringSet(KEY_EXCLUDED_APPS, excludedApps).apply()
+            .putStringSet(KEY_EXCLUDED_APPS, excludedApps.toSet()).apply()
+    }
+
+    fun replaceExcludedApps(context: Context, packages: Set<String>) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putStringSet(KEY_EXCLUDED_APPS, packages.toSet()).apply()
+        excludedApps.clear()
+        excludedApps.addAll(packages)
     }
 
     fun getExcludedApps(context: Context): Set<String> {
@@ -578,7 +631,14 @@ object VyomVpnManager {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_GEO_ROUTING, "") ?: ""
 
+    // SharedPreferences is cached independently by the UI and VPN processes.
+    internal fun smartReconnect(context: Context): Boolean {
+        val flag = java.io.File(context.noBackupFilesDir, "smart-reconnect")
+        return runCatching { if (flag.exists()) flag.readText() == "true" else isAutoReconnectEnabled(context) }.getOrDefault(false)
+    }
+
     fun setAutoReconnectEnabled(context: Context, enabled: Boolean) {
+        runCatching { java.io.File(context.noBackupFilesDir, "smart-reconnect").writeText(enabled.toString()) }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_AUTO_RECONNECT, enabled).apply()
     }

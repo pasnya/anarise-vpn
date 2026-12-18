@@ -1,6 +1,8 @@
 package io.github.pasnya.anarise
 
 import androidx.activity.compose.BackHandler
+import io.github.pasnya.anarise.ui.screens.DiagnosticsDialog
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.*
 import io.github.pasnya.anarise.ui.screens.DashboardScreen
 import io.github.pasnya.anarise.ui.screens.SettingsScreen
@@ -16,7 +18,11 @@ enum class AppScreen {
 
 @Composable
 fun MainScreen(viewModel: MainViewModel) {
-    var currentScreen by remember { mutableStateOf(AppScreen.MAIN) }
+    var currentScreen by rememberSaveable { mutableStateOf(AppScreen.MAIN) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    var diagnostics by rememberSaveable { mutableStateOf(false) }
+
+    if (diagnostics) DiagnosticsDialog(viewModel) { diagnostics = false }
 
     BackHandler(enabled = currentScreen != AppScreen.MAIN) {
         currentScreen = when (currentScreen) {
@@ -30,10 +36,17 @@ fun MainScreen(viewModel: MainViewModel) {
     when (currentScreen) {
         AppScreen.MAIN -> DashboardScreen(
             viewModel = viewModel,
-            onNavigateToSettings = { currentScreen = AppScreen.SETTINGS }
+            onDiagnostics = { diagnostics = true },
+            onNavigateToSettings = {
+                advanced = false
+                currentScreen = AppScreen.SETTINGS
+            }
         )
         AppScreen.SETTINGS -> SettingsScreen(
             viewModel = viewModel,
+            advanced = advanced,
+            onSectionChange = { advanced = it },
+            onDiagnostics = { diagnostics = true },
             onNavigateToSplitTunneling = { currentScreen = AppScreen.SPLIT_TUNNELING },
             onNavigateToGeoRouting = { currentScreen = AppScreen.GEO_ROUTING },
             onBack = { currentScreen = AppScreen.MAIN }

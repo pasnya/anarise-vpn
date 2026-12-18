@@ -46,6 +46,72 @@ class VyomVpnService : TProxyService() {
         const val NOTIF_CHANNEL = "NOTIF_CHANNEL"
     }
 
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val quality by lazy { ConnectionQuality(this) }
+    private val reserves = ArrayDeque<String>()
+    private var activeLink: String? = null
+    private var monitor: Timer? = null
+    @Volatile private var generation = 0
+
+    private fun resetSelection() {
+        generation++
+        monitor?.cancel()
+        monitor = null
+        activeLink = null
+        reserves.clear()
+    }
+
+    private fun tryReserve(): Boolean {
+        while (reserves.isNotEmpty()) {
+            val next = reserves.removeFirst()
+            if (!quality.available(next)) continue
+            val config = runCatching { LinkParser.parse(next) }.getOrNull() ?: continue
+            generation++
+            monitor?.cancel()
+            stopStatsTicker()
+            activeLink = next
+            VyomLogger.i(this, "Авто: переход на резервный сервер")
+            notifyStatus(VyomState.CONNECTING)
+            startVpn(config)
+            return true
+        }
+        return false
+    }
+
+    private fun startMonitor(link: String) {
+        val session = generation
+        monitor?.cancel()
+        monitor = Timer("SmartTraffic", true).apply {
+            schedule(object : TimerTask() {
+                private var failures = 0
+                override fun run() {
+                    if (session != generation) return
+                    val online = runCatching {
+                        connectivityManager.allNetworks.any { network ->
+                            val caps = connectivityManager.getNetworkCapabilities(network)
+                            caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        }
+                    }.getOrDefault(false)
+                    if (!online) {
+                        failures = 0
+                        return
+                    }
+                    val ok = runCatching { VyomVpnManager.checkActiveTraffic(monitor = true).isUsable }
+                        .getOrElse { return }
+                    if (session != generation) return
+                    quality.record(link, ok)
+                    failures = if (ok) 0 else failures + 1
+                    if (failures < 3) return
+                    if (failures == 3) VyomLogger.i(this@VyomVpnService, "Три проверки трафика не прошли")
+                    if (VyomVpnManager.smartReconnect(this@VyomVpnService)) main.post {
+                        if (session == generation && VyomVpnManager.smartReconnect(this@VyomVpnService)) tryReserve()
+                    }
+                }
+            }, 30000L, 30000L)
+        }
+    }
+
     private var statsTimer: Timer? = null
     private var lastUp: Long = 0
     private var lastDown: Long = 0
@@ -111,16 +177,25 @@ class VyomVpnService : TProxyService() {
         try {
             when (intent?.action) {
                 "START_VPN" -> {
+                    resetSelection()
+                    val links = intent.getStringArrayListExtra("smart").orEmpty()
+                    activeLink = links.firstOrNull()
+                    reserves.addAll(links.drop(1))
                     val config = intent.getStringExtra(EXTRA_CONFIG) ?: ""
+                    if (activeLink != null) notifyStatus(VyomState.CONNECTING)
                     startVpn(config)
                 }
                 "STOP_VPN" -> stopVpn()
             }
         } catch (e: Throwable) {
             VyomLogger.e(this, "Failed to handle ${intent?.action}", e)
-            notifyStatus(VyomState.ERROR)
+            this.notifyStatus(VyomState.ERROR)
         }
         return START_STICKY
+    }
+
+    private fun startupStatus(session: Int, state: VyomState) {
+        main.post { if (generation == session) notifyStatus(state) }
     }
 
     private fun startVpn(config: String) {
@@ -144,6 +219,7 @@ class VyomVpnService : TProxyService() {
         val sessionName = VyomVpnManager.getCustomName(this) ?: "Vyom VPN"
         VyomLogger.i(this, "=== START VPN (Mieru) ===")
 
+        val session = generation
         thread(name = "VyomMieruStartup") {
             try {
                 // Stop any existing engines
@@ -181,7 +257,7 @@ class VyomVpnService : TProxyService() {
                 if (!waitForSocks5(20808, 5000)) {
                     VyomLogger.e(this, "SOCKS5 proxy not available after Mieru start, aborting")
                     MieruEngine.stop()
-                    notifyStatus(VyomState.ERROR)
+                    startupStatus(session, VyomState.ERROR)
                     return@thread
                 }
 
@@ -211,6 +287,7 @@ class VyomVpnService : TProxyService() {
                     builder.setBlocking(true)
                 }
 
+                if (generation != session) return@thread
                 tunInterface = builder.establish()
                 val fd = tunInterface?.fd ?: throw IllegalStateException("TUN failed")
                 VyomLogger.i(this, "TUN OK FD=$fd")
@@ -229,7 +306,7 @@ class VyomVpnService : TProxyService() {
                 TProxyStartService(tunFile.absolutePath, fd)
 
                 startStatsTicker()
-                notifyStatus(VyomState.CONNECTED)
+                startupStatus(session, VyomState.CONNECTED)
                 VyomLogger.i(this, "=== VPN CONNECTED (Mieru) ===")
 
             } catch (e: Throwable) {
@@ -237,7 +314,7 @@ class VyomVpnService : TProxyService() {
                 // UnsatisfiedLinkError, and an uncaught one on this thread kills the app.
                 VyomLogger.e(this, "VPN START FAILED (Mieru)", e)
                 runCatching { MieruEngine.stop() }
-                notifyStatus(VyomState.ERROR)
+                startupStatus(session, VyomState.ERROR)
             }
         }
     }
@@ -250,11 +327,13 @@ class VyomVpnService : TProxyService() {
         val sessionName = VyomVpnManager.getCustomName(this) ?: "Vyom VPN"
         VyomLogger.i(this, "=== START VPN (Hysteria2) ===")
 
+        val session = generation
         thread(name = "VyomHysteria2Startup") {
             try {
                 // Stop any existing engines
                 NativeEngine.stopXray()
                 HysteriaEngine.stop()
+                MieruEngine.stop()
                 TProxyStopService()
                 closeTun()
                 Thread.sleep(500)
@@ -290,7 +369,7 @@ class VyomVpnService : TProxyService() {
                 if (!waitForSocks5(20808, 5000)) {
                     VyomLogger.e(this, "SOCKS5 proxy not available after Hysteria2 start, aborting")
                     HysteriaEngine.stop()
-                    notifyStatus(VyomState.ERROR)
+                    startupStatus(session, VyomState.ERROR)
                     return@thread
                 }
 
@@ -320,6 +399,7 @@ class VyomVpnService : TProxyService() {
                     builder.setBlocking(true)
                 }
 
+                if (generation != session) return@thread
                 tunInterface = builder.establish()
                 val fd = tunInterface?.fd ?: throw IllegalStateException("TUN failed")
                 VyomLogger.i(this, "TUN OK FD=$fd")
@@ -338,13 +418,13 @@ class VyomVpnService : TProxyService() {
                 TProxyStartService(tunFile.absolutePath, fd)
 
                 startStatsTicker()
-                notifyStatus(VyomState.CONNECTED)
+                startupStatus(session, VyomState.CONNECTED)
                 VyomLogger.i(this, "=== VPN CONNECTED (Hysteria2) ===")
 
             } catch (e: Throwable) {
                 VyomLogger.e(this, "VPN START FAILED (Hysteria2)", e)
                 runCatching { HysteriaEngine.stop() }
-                notifyStatus(VyomState.ERROR)
+                startupStatus(session, VyomState.ERROR)
             }
         }
     }
@@ -358,9 +438,12 @@ class VyomVpnService : TProxyService() {
         val sessionName = VyomVpnManager.getCustomName(this) ?: "Vyom VPN"
         VyomLogger.i(this, "=== START VPN ===")
 
+        val session = generation
         thread(name = "VyomStartup") {
             try {
                 NativeEngine.stopXray()
+                HysteriaEngine.stop()
+                MieruEngine.stop()
                 TProxyStopService()
                 closeTun()
                 Thread.sleep(500)
@@ -374,7 +457,7 @@ class VyomVpnService : TProxyService() {
                 if (!waitForSocks5(20808, 5000)) {
                     VyomLogger.e(this, "SOCKS5 proxy not available after 5s, aborting")
                     NativeEngine.stopXray()
-                    notifyStatus(VyomState.ERROR)
+                    startupStatus(session, VyomState.ERROR)
                     return@thread
                 }
 
@@ -403,6 +486,7 @@ class VyomVpnService : TProxyService() {
                     builder.setBlocking(true)
                 }
 
+                if (generation != session) return@thread
                 tunInterface = builder.establish()
                 val fd = tunInterface?.fd ?: throw IllegalStateException("TUN failed")
                 VyomLogger.i(this, "TUN OK FD=$fd")
@@ -421,12 +505,12 @@ class VyomVpnService : TProxyService() {
                 TProxyStartService(tunFile.absolutePath, fd)
 
                 startStatsTicker()
-                notifyStatus(VyomState.CONNECTED)
+                startupStatus(session, VyomState.CONNECTED)
                 VyomLogger.i(this, "=== VPN CONNECTED ===")
 
             } catch (e: Throwable) {
                 VyomLogger.e(this, "VPN START FAILED", e)
-                notifyStatus(VyomState.ERROR)
+                startupStatus(session, VyomState.ERROR)
             }
         }
     }
@@ -457,6 +541,7 @@ class VyomVpnService : TProxyService() {
     }
 
     private fun stopVpn() {
+        resetSelection()
         notifyStatus(VyomState.STOPPING)
 
         thread(start = true, name = "VyomShutdownThread") {
@@ -572,6 +657,7 @@ class VyomVpnService : TProxyService() {
     }
 
     override fun onDestroy() {
+        resetSelection()
         try {
             connectivityManager.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {}
@@ -589,6 +675,11 @@ class VyomVpnService : TProxyService() {
 
     private fun notifyStatus(state: VyomState) {
         val intent = Intent(VyomVpnManager.ACTION_VPN_STATE).setPackage(packageName)
+        activeLink?.let { link ->
+            if (state == VyomState.ERROR && tryReserve()) return
+            if (state == VyomState.CONNECTED) startMonitor(link)
+            intent.putExtra("smartId", ConnectionQuality.id(link))
+        }
         intent.putExtra("STATE", state.name)
         sendBroadcast(intent, "$packageName.permission.INTERNAL_VPN_EVENTS")
     }

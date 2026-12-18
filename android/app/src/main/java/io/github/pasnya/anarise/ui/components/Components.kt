@@ -1,5 +1,7 @@
 package io.github.pasnya.anarise.ui.components
 
+import io.github.pasnya.anarise.tr
+
 import android.content.pm.PackageManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,7 +15,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
+import io.github.pasnya.anarise.probeHint
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -40,8 +43,18 @@ fun ServerCard(
     onDelete: (() -> Unit)? = null,
     onPingCheck: () -> Unit,
     onShare: (() -> Unit)? = null,
+    favorite: Boolean,
+    onFavorite: () -> Unit,
+    rating: String,
+    speed: Double?,
+    testing: Boolean,
+    speedBusy: Boolean,
+    onSpeed: () -> Unit,
     verificationStatus: String? = null
 ) {
+    var expanded by remember(link) { mutableStateOf(false) }
+    var menu by remember(link) { mutableStateOf(false) }
+    var deleting by remember(link) { mutableStateOf(false) }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -87,7 +100,7 @@ fun ServerCard(
                             ping < 300 -> Color(0xFFFF9800)
                             else -> MaterialTheme.colorScheme.error
                         }
-                        val pingText = if (ping < 0) "Нет подтверждения" else "HTTPS ${ping}ms"
+                        val pingText = if (ping < 0) tr("Нет подтверждения", "Unverified") else "HTTPS ${ping}ms"
                         Text(
                             text = pingText,
                             fontSize = 10.sp,
@@ -101,42 +114,59 @@ fun ServerCard(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = link,
+                    text = rating + (speed?.let { tr(" · %.1f Мбит/с", " · %.1f Mbps").format(it) } ?: ""),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
-                Text(
-                    text = verificationStatus ?: "Не проверен",
-                    fontSize = 10.sp,
-                    color = if (verificationStatus == "Трафик подтверждён") MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onPingCheck) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Проверить HTTPS через VPN",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+            Box {
+                TextButton(enabled = !speedBusy && !pingLoading, onClick = { menu = true }) {
+                    Text(if (testing) tr("Замер…", "Testing…") else tr("Проверить ▾", "Test ▾"), fontSize = 12.sp)
                 }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text(tr("Доступность и задержка", "Availability and latency")) }, onClick = { menu = false; onPingCheck() })
+                    DropdownMenuItem(text = { Text(tr("Скорость загрузки · 2 МБ", "Download speed · 2 MB")) }, onClick = { menu = false; onSpeed() })
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = onFavorite) { Text(if (favorite) tr("★ В избранном", "★ Saved") else tr("☆ В избранное", "☆ Favorite"), fontSize = 12.sp) }
+            TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) tr("Скрыть ▴", "Hide ▴") else tr("Подробнее ▾", "Details ▾")) }
+        }
+        if (expanded) {
+            HorizontalDivider()
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                val endpoint = remember(link) {
+                    val protocol = link.substringBefore("://", "VPN").uppercase()
+                    val uri = android.net.Uri.parse(link)
+                    val address = if (protocol == "VMESS" || uri.userInfo == null) "" else
+                        uri.host.orEmpty() + if (uri.port > 0) ":" + uri.port else ""
+                    "$protocol $address"
+                }
+                Text(endpoint + "\n" + probeHint(verificationStatus ?: tr("Не проверен", "Not checked")), Modifier.weight(1f),
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (onShare != null) {
                     IconButton(onClick = onShare) {
                         Icon(
                             imageVector = Icons.Default.Share,
-                            contentDescription = "Поделиться",
+                            contentDescription = tr("Поделиться", "Share"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
                 if (onDelete != null) {
-                    IconButton(onClick = onDelete) {
+                    if (deleting) AlertDialog(onDismissRequest = { deleting = false },
+                        title = { Text(tr("Удалить этот сервер из списка?", "Remove this server from the list?")) },
+                        text = { Text(displayName) },
+                        confirmButton = { TextButton(onClick = { deleting = false; onDelete() }) { Text(tr("Удалить", "Remove")) } },
+                        dismissButton = { TextButton(onClick = { deleting = false }) { Text(tr("Отмена", "Cancel")) } })
+                    IconButton(onClick = { deleting = true }) {
                         Icon(
                             imageVector = Icons.Default.Delete,
-                            contentDescription = "Удалить",
+                            contentDescription = tr("Удалить", "Remove"),
                             tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
                             modifier = Modifier.size(20.dp)
                         )
@@ -320,7 +350,7 @@ fun ExitIpCard(info: VyomIpInfo) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Информация о выходе (IP)",
+                    text = tr("Информация о выходе (IP)", "Exit IP details"),
                     fontWeight = FontWeight.Bold,
                     fontSize = 14.sp,
                     color = MaterialTheme.colorScheme.primary
@@ -339,14 +369,14 @@ fun ExitIpCard(info: VyomIpInfo) {
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(text = "IP-адрес:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = tr("IP-адрес:", "IP address:"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(text = info.ip, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(text = "Страна:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(text = tr("Страна:", "Country:"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(text = "${info.country} (${info.countryCode})", fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
             if (info.region.isNotEmpty() || info.city.isNotEmpty()) {
@@ -354,7 +384,7 @@ fun ExitIpCard(info: VyomIpInfo) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "Регион/Город:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(text = tr("Регион/Город:", "Region/City:"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val location = listOf(info.region, info.city).filter { it.isNotEmpty() }.joinToString(", ")
                     Text(text = location, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
@@ -364,7 +394,7 @@ fun ExitIpCard(info: VyomIpInfo) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(text = "Провайдер:", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(text = tr("Провайдер:", "Provider:"), fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(text = info.isp, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }

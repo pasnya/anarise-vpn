@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -146,7 +146,7 @@ public sealed class MacAppController
     private readonly DesktopUpdateInstaller desktopUpdateInstaller = new();
     private int updateInstallStarted;
 
-    private const string AppVersion = "1.4.28";
+    private const string AppVersion = "1.4.29";
     private const string RequiredXrayVersion = "26.7.11";
     private const int ExternalConfigBatchSize = 200;
     private const int ExternalTrafficBatchSize = 30;
@@ -158,6 +158,10 @@ public sealed class MacAppController
     {
         appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".anarise");
         Directory.CreateDirectory(appDataDir);
+        transfer = new(PostToUi);
+        subscriptions = new(appDataDir, () => configHistory, ApplySubscription, PostToUi);
+        library = new(appDataDir, PostToUi);
+        smart = new(library.Quality);
         // Runtime configs here hold the local proxy credentials, so keep the whole
         // directory out of reach of other accounts on the machine.
         if (OperatingSystem.IsMacOS())
@@ -198,7 +202,27 @@ public sealed class MacAppController
 
             switch (action)
             {
+                case "uiLanguage":
+                    english = node?["language"]?.ToString() == "en";
+                    break;
+                case "setTheme":
+                    var choice = node?["theme"]?.ToString();
+                    if (SettingsProfile.ValidTheme(choice))
+                    {
+                        theme = choice!;
+                        SaveSettings();
+                        PostToUi(new { action = "updateSettings", settings = new { theme } });
+                    }
+                    break;
+                case "importSettings":
+                case "exportSettings":
+                case "applySettings":
+                case "cancelSettings":
+                    transfer.Run(action, ChooseSettingsFile, Snapshot, ApplyProfile,
+                        isConnected || starting > 0 || reconnectInProgress || smart.Active || testingSpeed != 0);
+                    break;
                 case "appReady":
+                    _ = subscriptions.StartAsync();
                     SendSettingsAndHistory();
                     binariesSetupTask ??= CheckAndDownloadBinariesAsync();
                     await binariesSetupTask;
@@ -210,18 +234,34 @@ public sealed class MacAppController
                     break;
 
                 case "importSubscription":
-                    string? subUrl = node?["url"]?.ToString();
-                    if (!string.IsNullOrEmpty(subUrl))
+                    await subscriptions.RunAsync(action, node?["url"]?.ToString()?.Trim(), node?["enabled"]?.GetValue<bool>() ?? true);
+                    break;
+                case "refreshSubscription":
+                case "toggleSubscription":
+                case "forgetSubscription":
+                    await subscriptions.RunAsync(action, node?["id"]?.ToString());
+                    break;
+                case "testSpeed":
+                    if (node?["link"]?.ToString() is { Length: > 0 } speedLink)
+                        await TestSpeedAsync(speedLink);
+                    break;
+
+                case "smartConnect":
+                    if (!isConnected && !smart.Active)
                     {
-                        await ImportSubscriptionAsync(subUrl);
+                        reconnectCts?.Cancel();
+                        await RunSmartAsync();
                     }
                     break;
 
                 case "connect":
+                    smart.Cancel();
+                    reconnectCts?.Cancel();
                     await ConnectAsync();
                     break;
 
                 case "disconnect":
+                    smart.Cancel();
                     Disconnect(preserveKillSwitch: false);
                     break;
 
@@ -235,11 +275,21 @@ public sealed class MacAppController
                     PostToUi(new { action = "updateSelectedConfig", link = currentConfigLink });
                     break;
 
+                case "findDuplicates":
+                case "findUnavailable":
+                case "cancelCleanup":
+                case "confirmCleanup":
+                    library.Cleanup(action, configHistory, currentConfigLink, ApplySubscription,
+                        smart.Forget, isConnected || starting > 0 || reconnectInProgress || smart.Active || testingSpeed != 0 || checking > 0 || externalScanInProgress);
+                    break;
+
                 case "deleteConfig":
                     string? toDelete = node?["link"]?.ToString();
                     if (!string.IsNullOrEmpty(toDelete))
                     {
                         configHistory.Remove(toDelete);
+                        smart.Forget(toDelete);
+                        library.Sync(configHistory, toDelete, remove: true);
                         if (currentConfigLink == toDelete)
                         {
                             currentConfigLink = configHistory.FirstOrDefault() ?? "";
@@ -260,6 +310,12 @@ public sealed class MacAppController
                     }
                     break;
 
+                case "getLibrary":
+                    library.Sync(configHistory);
+                    break;
+                case "toggleFavorite":
+                    library.Sync(configHistory, node?["link"]?.ToString());
+                    break;
                 case "checkServerPing":
                     string? linkToPing = node?["link"]?.ToString();
                     if (!string.IsNullOrEmpty(linkToPing))
@@ -356,6 +412,7 @@ public sealed class MacAppController
             action = "updateSettings",
             settings = new
             {
+                theme,
                 killSwitch,
                 autostart,
                 autoreconnect,
@@ -392,7 +449,32 @@ public sealed class MacAppController
     }
 
     // --- CONNECTION MANAGEMENT ---
+    private readonly SettingsTransfer transfer;
+    private bool english;
+    private string theme = "light";
+    private int starting;
+    private readonly Subscriptions subscriptions;
+    private readonly ServerLibrary library;
+    private readonly SmartConnection smart;
+
+    private Task RunSmartAsync(bool resume = false) =>
+        smart.RunAsync(configHistory, VerifyProxyTrafficAsync, async link =>
+        {
+            if (!configHistory.Contains(link)) return false;
+            currentConfigLink = link;
+            PostToUi(new { action = "updateSelectedConfig", link });
+            await ConnectAsync();
+            return isConnected;
+        }, PostToUi, resume);
+
     private async Task ConnectAsync()
+    {
+        Interlocked.Increment(ref starting);
+        try { await StartCoreAsync(); }
+        finally { Interlocked.Decrement(ref starting); }
+    }
+
+    private async Task StartCoreAsync()
     {
         binariesSetupTask ??= CheckAndDownloadBinariesAsync();
         await binariesSetupTask;
@@ -420,7 +502,7 @@ public sealed class MacAppController
             if (!EnsureLocalPortsAvailable())
             {
                 LogToUi("Не удалось найти свободные локальные порты для прокси.");
-                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "ports" });
                 return;
             }
 
@@ -434,7 +516,7 @@ public sealed class MacAppController
             catch (Exception ex)
             {
                 LogToUi("Ошибка парсинга конфигурации: " + ex.Message);
-                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "config" });
                 return;
             }
 
@@ -445,7 +527,7 @@ public sealed class MacAppController
             catch (FormatException ex)
             {
                 LogToUi("Ошибка geo-маршрутизации: " + ex.Message);
-                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "rules" });
                 return;
             }
             bool requiresRoutingCore = configuredGeoRules.Count > 0 && (isHysteria || isMieru);
@@ -458,7 +540,7 @@ public sealed class MacAppController
             if (!File.Exists(coreBinaryPath))
             {
                 LogToUi($"Модуль ядра {coreBinaryName} не найден по пути {coreBinaryPath}.");
-                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "module" });
                 return;
             }
 
@@ -466,7 +548,7 @@ public sealed class MacAppController
             if (requiresRoutingCore && !File.Exists(xrayPath))
             {
                 LogToUi("Для geo-маршрутизации Hysteria2/Mieru не найден Xray.");
-                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "module" });
                 return;
             }
 
@@ -623,7 +705,7 @@ public sealed class MacAppController
             if (coreProcess.HasExited)
             {
                 LogToUi("Процесс ядра неожиданно завершился.");
-                PostToUi(new { action = "updateState", state = "ERROR" });
+                PostToUi(new { action = "updateState", state = "ERROR", reason = "tunnel" });
                 return;
             }
 
@@ -656,7 +738,7 @@ public sealed class MacAppController
                 {
                     LogToUi("Общий geo-маршрутизатор Xray неожиданно завершился.");
                     StopTunnelCore();
-                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR" });
+                    if (gen == connectionGeneration) PostToUi(new { action = "updateState", state = "ERROR", reason = "tunnel" });
                     return;
                 }
                 LogToUi("Общий geo-маршрутизатор активен для Hysteria2/Mieru.");
@@ -677,7 +759,7 @@ public sealed class MacAppController
                     StopTun2Socks();
                     LogToUi("Не удалось запустить VPN-туннель.");
                     StopTunnelCore();
-                    PostToUi(new { action = "updateState", state = "ERROR" });
+                    PostToUi(new { action = "updateState", state = "ERROR", reason = "tunnel" });
                     return;
                 }
             }
@@ -702,6 +784,20 @@ public sealed class MacAppController
                 throw new IOException("Не удалось сохранить состояние активной сети.");
 
             isConnected = true;
+        if (smart.Active)
+        {
+            var port = socksPort;
+            var user = proxyAuthEnabled ? proxyUsername : null;
+            var password = proxyPassword;
+            _ = smart.MonitorAsync(currentConfigLink,
+                token => ConnectionQuality.CheckAsync(port, user, password, token),
+                () => autoreconnect && NetworkInterface.GetIsNetworkAvailable(), LogToUi, () =>
+                {
+                    if (!isConnected || gen != connectionGeneration || !smart.Active) return;
+                    Disconnect(preserveKillSwitch: true);
+                    ScheduleReconnect();
+                });
+        }
             reconnectAttempts = 0;
             currentState = "CONNECTED";
             connectionStartTime = DateTime.UtcNow;
@@ -729,6 +825,7 @@ public sealed class MacAppController
 
     private void Disconnect(bool preserveKillSwitch)
     {
+        smart.StopMonitor();
         Interlocked.Increment(ref connectionGeneration);
         if (!preserveKillSwitch)
         {
@@ -1053,7 +1150,12 @@ public sealed class MacAppController
 
     private void ScheduleReconnect()
     {
-        if (!autoreconnect || reconnectInProgress || string.IsNullOrWhiteSpace(currentConfigLink)) return;
+        if (!autoreconnect || string.IsNullOrWhiteSpace(currentConfigLink))
+        {
+            smart.Cancel();
+            return;
+        }
+        if (reconnectInProgress) return;
         if (reconnectAttempts >= 3)
         {
             LogToUi("Автопереподключение остановлено после 3 попыток.");
@@ -1075,7 +1177,12 @@ public sealed class MacAppController
                 reconnectInProgress = false;
                 if (!token.IsCancellationRequested && !isConnected)
                 {
-                    await ConnectAsync();
+                    if (smart.HasBackup) await RunSmartAsync(resume: true);
+                    else
+                    {
+                        smart.Cancel();
+                        await ConnectAsync();
+                    }
                 }
             }
             catch (OperationCanceledException) { }
@@ -1113,7 +1220,9 @@ public sealed class MacAppController
             binariesSetupTask ??= CheckAndDownloadBinariesAsync();
             await binariesSetupTask;
             if (isConnected) return new(ProbeStatus.Busy);
-            return await new ServerProbe(binariesDir, appDataDir).CheckAsync(link);
+            var result = await new ServerProbe(binariesDir, appDataDir).CheckAsync(link);
+            if (result.IsUsable) library.Checked(link, result.Status);
+            return result;
         }
         finally
         {
@@ -1124,7 +1233,16 @@ public sealed class MacAppController
     private async Task CheckPingAsync(string link)
     {
         PostToUi(new { action = "updatePingLoading", link, loading = true });
-        var result = await VerifyProxyTrafficAsync(link);
+        Interlocked.Increment(ref checking);
+        ServerProbeResult result;
+        try
+        {
+            result = await VerifyProxyTrafficAsync(link);
+            if (!result.IsUsable) library.Checked(link, result.Status);
+        }
+        finally { Interlocked.Decrement(ref checking); }
+        if (result.IsUsable || result.Status is ProbeStatus.Timeout or ProbeStatus.NetworkError or ProbeStatus.UnexpectedResponse)
+            library.Quality.Record(link, result.IsUsable);
         PostToUi(new { action = "updatePing", link, latency = result.Latency, verificationStatus = result.Label });
     }
 
@@ -1240,49 +1358,93 @@ public sealed class MacAppController
         }
     }
 
-    // --- SUBSCRIPTION & CLIPBOARD ---
-    private async Task ImportSubscriptionAsync(string url)
+    private string? ChooseSettingsFile(bool save)
     {
-        if (string.IsNullOrEmpty(url)) return;
-        LogToUi("Загрузка подписки по ссылке: " + url);
+        if (window == null) return null;
+        return save
+            ? window.ShowSaveFile(english ? "Export settings" : "Экспорт настроек", "Anarise-settings.json", [("JSON", ["json"])])
+            : window.ShowOpenFile(english ? "Import settings" : "Импорт настроек", filters: [("JSON", ["json"])])?.FirstOrDefault();
+    }
 
-        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+    private SettingsProfile Snapshot() => new()
+    {
+        Format = "anarise-settings", Version = 1, Theme = theme,
+        KillSwitch = killSwitch, Autostart = autostart, Autoreconnect = autoreconnect,
+        GeoRoutingRules = geoRoutingRules,
+        Desktop = new()
+        {
+            Mode = vpnMode ? "tun" : "systemProxy", SocksPort = socksPort, HttpPort = httpPort,
+            BypassLan = bypassLan, ProxyAuthEnabled = proxyAuthEnabled
+        }
+    };
+
+    private void AssignProfile(SettingsProfile profile)
+    {
+        theme = profile.Theme;
+        killSwitch = profile.KillSwitch;
+        autostart = profile.Autostart;
+        autoreconnect = profile.Autoreconnect;
+        geoRoutingRules = profile.GeoRoutingRules;
+        if (profile.Desktop is not { } d) return;
+        vpnMode = d.Mode == "tun";
+        systemProxy = !vpnMode;
+        socksPort = d.SocksPort;
+        httpPort = d.HttpPort;
+        bypassLan = d.BypassLan;
+        proxyAuthEnabled = d.ProxyAuthEnabled;
+    }
+
+    private void ApplyProfile(SettingsProfile profile)
+    {
+        var old = Snapshot();
+        AssignProfile(profile);
+        try { SaveSettings(strict: true); }
+        catch { AssignProfile(old); throw; }
+        if (old.Autostart != autostart) MacProxyManager.SetAutostartLaunchAgent(autostart);
+        if (old.KillSwitch && !killSwitch) MacProxyManager.SetKillSwitchBlocked(false);
+        SendSettingsAndHistory();
+    }
+
+    private void ApplySubscription(List<string> links)
+    {
+        SecureStorage.Write(historyPath, JsonSerializer.Serialize(links));
+        configHistory.Clear();
+        configHistory.AddRange(links);
+        if (!isConnected && !links.Contains(currentConfigLink))
+        {
+            currentConfigLink = links.FirstOrDefault() ?? "";
+            SaveSettings();
+            PostToUi(new { action = "updateSelectedConfig", link = currentConfigLink });
+        }
+        PostToUi(new { action = "updateHistory", history = configHistory });
+    }
+
+    private int checking;
+        private int testingSpeed;
+
+    private async Task TestSpeedAsync(string link)
+    {
+        if (Interlocked.Exchange(ref testingSpeed, 1) != 0) return;
+        ServerProbeResult result = new(ProbeStatus.Busy);
         try
         {
-            string content = await DesktopCoreServices.GetBoundedTextAsync(client, url);
-            var parsedLinks = ExternalSources.ParseSubscription(content);
-            int addedCount = 0;
-
-            foreach (var link in parsedLinks)
+            if (isConnected || smart.Active) return;
+            binariesSetupTask ??= CheckAndDownloadBinariesAsync();
+            await binariesSetupTask;
+            await validationSlots.WaitAsync();
+            try
             {
-                if (!configHistory.Contains(link))
-                {
-                    configHistory.Add(link);
-                    addedCount++;
-                }
+                if (!isConnected && !smart.Active)
+                    result = await new ServerProbe(binariesDir, appDataDir).CheckAsync(link, speed: true);
             }
-
-            if (addedCount > 0)
-            {
-                SaveHistory();
-                if (string.IsNullOrEmpty(currentConfigLink) && configHistory.Count > 0)
-                {
-                    currentConfigLink = configHistory.First();
-                    SaveSettings();
-                    PostToUi(new { action = "updateSelectedConfig", link = currentConfigLink });
-                }
-                PostToUi(new { action = "updateHistory", history = configHistory });
-                PostToUi(new { action = "showToast", message = $"Импортировано серверов: {addedCount}" });
-            }
-            else
-            {
-                PostToUi(new { action = "showToast", message = "Новых рабочих ссылок не обнаружено" });
-            }
+            finally { validationSlots.Release(); }
         }
-        catch (Exception ex)
+        catch { result = new(ProbeStatus.EngineStartFailed); }
+        finally
         {
-            LogToUi("Ошибка импорта подписки: " + ex.Message);
-            PostToUi(new { action = "showToast", message = "Ошибка загрузки подписки" });
+            Interlocked.Exchange(ref testingSpeed, 0);
+            if (result.Mbps > 0) library.Checked(link, ProbeStatus.Verified);
+            PostToUi(new { action = "speedResult", link, mbps = result.Mbps, error = result.Label });
         }
     }
 
@@ -1764,6 +1926,7 @@ public sealed class MacAppController
                 var doc = JsonNode.Parse(json);
                 if (doc != null)
                 {
+                    if (SettingsProfile.ValidTheme(doc["theme"]?.ToString())) theme = doc["theme"]!.ToString();
                     killSwitch = doc["killSwitch"]?.GetValue<bool>() ?? false;
                     autostart = doc["autostart"]?.GetValue<bool>() ?? false;
                     autoreconnect = doc["autoreconnect"]?.GetValue<bool>() ?? true;
@@ -1783,12 +1946,13 @@ public sealed class MacAppController
         }
     }
 
-    private void SaveSettings()
+    private void SaveSettings(bool strict = false)
     {
         try
         {
             var node = new JsonObject
             {
+                ["theme"] = theme,
                 ["killSwitch"] = killSwitch,
                 ["autostart"] = autostart,
                 ["autoreconnect"] = autoreconnect,
@@ -1805,7 +1969,7 @@ public sealed class MacAppController
             };
             SecureStorage.Write(settingsPath, node.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
         }
-        catch { }
+        catch when (!strict) { }
     }
 
     private void LoadHistory()
@@ -1856,6 +2020,8 @@ public sealed class MacAppController
 
     public void OnClosing()
     {
+        subscriptions.Stop();
+        smart.Cancel();
         Disconnect(preserveKillSwitch: false);
     }
 }
