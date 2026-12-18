@@ -1,4 +1,4 @@
-# ANARISE VPN v1.4.29
+# ANARISE VPN v1.5.0
 
 ## Windows, macOS и Android
 

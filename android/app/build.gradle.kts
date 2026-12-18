@@ -32,7 +32,7 @@ android {
         minSdk = 24
         targetSdk = 36
         versionCode = 40
-        versionName = "1.4.29"
+        versionName = "1.5.0"
         ndk {
             abiFilters.add("arm64-v8a")
         }
