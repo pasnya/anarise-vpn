@@ -2,127 +2,81 @@
 
 [Русский](README.md) · **English** · [فارسی](README.fa.md)
 
-**A free, open-source VPN client for Android, Windows and macOS.** Supports VLESS, Hysteria2, NaiveProxy and Mieru.
+ANARISE VPN is a free, open-source VPN client for Android, Windows and macOS. It supports VLESS, VMess, Hysteria2, NaiveProxy and Mieru.
 
-[**Download the latest release**](https://github.com/pasnya/anarise-vpn/releases/latest)
+[Download the latest release](https://github.com/pasnya/anarise-vpn/releases/latest) · [App updates](docs/IN_APP_UPDATES.md)
 
-## Get connected
+## Connect to a server · Open Server list. For a single server, copy its link and choose Paste link (Paste on Android). For a subscription URL, open Subscriptions. If you enable automatic updates, the app refreshes the subscription every six hours while running.
 
-Add a server link or subscription, or choose a public server from the External tab. Third parties operate the public servers. Only connect to servers you trust.
+You can also choose a public server on the External tab. Third parties operate these servers. A successful test tells you that traffic went through the server. It tells you nothing about how the operator handles your data.
 
-- **Auto selection.** Choose Auto to check saved servers and connect based on latency and previous check results.
-- **Server comparison.** Use Test to measure latency and download speed. Sort servers by results and save your favorites.
-- **Subscriptions.** While the app is running, subscriptions with automatic updates enabled refresh every six hours.
+Select a server card to connect. If you have several saved servers, choose Auto on the home screen. The app checks up to nine servers from your history and takes latency and past failures into account.
 
----
+## Compare servers
 
-## Repository layout
+Disconnect the VPN and choose Test on a server card to measure latency or download speed. Each speed test uses about 2 MB of data. Sort by the results and star servers to save them to Favorites.
 
-The repository is split across the three client platforms:
+[How Auto works](docs/SMART_CONNECTION.md) · [Subscriptions, speed tests and history cleanup](docs/SUBSCRIPTIONS_AND_SPEED.md)
 
-*   📂 [android](android) — the Android client (Kotlin, Jetpack Compose, Material 3, the vyom-tun-sdk written in Go/C++, Hysteria2 and Mieru cores).
-*   📂 [windows](windows) — the Windows desktop client (.NET 8.0 WPF, a WebView2 HTML/CSS/JS frontend, driving the Xray-core, Hysteria2 and Mieru cores).
-*   📂 [macos](macos) — the macOS desktop client (.NET 8.0, WebKit/WKWebView, system proxy through `networksetup`, kill switch through `pfctl`, DMG images that install into Applications).
+On first launch, the Windows and macOS clients download networking components and check their SHA-256 hashes. You can enable authentication for local SOCKS5 and HTTP proxies in Settings. [Routing rules](docs/GEO_ROUTING.md)
 
-Updating an installed app from its own interface is covered in the [update documentation](docs/IN_APP_UPDATES.md).
+## [Android](android)
 
----
+Install the arm64 APK. On Android you can scan a QR code to add a server and choose which apps bypass the VPN.
 
-## Android client (/android)
+The client uses Kotlin and Jetpack Compose. Install the Android SDK and Java 17, then [configure release signing](docs/ANDROID_RELEASE_SIGNING.md). Keep the signing key outside the repository.
 
-The signing rules for Android releases and the pinned certificate fingerprint are described in the [signing passport](docs/ANDROID_RELEASE_SIGNING.md).
+### Build
 
-### Main features
-*   **NaiveProxy support** — bypasses blocking by masquerading as ordinary Chrome traffic (HTTP/2).
-*   **Hysteria2 & VLESS** — high speed, low latency and **Salamander** obfuscation.
-*   **Mieru** — bypasses blocking over the Mieru protocol (TCP/UDP).
-*   **The "External" tab** — downloads, ping-checks in parallel and filters public servers automatically.
-*   **Split tunneling** — pick which apps go through the VPN.
-*   **Geo routing** — GeoIP/GeoSite rules decide what goes through the VPN, what goes out directly and what is dropped; the rule format is shared with the desktop clients and is described in the [documentation](docs/GEO_ROUTING.md).
-*   **Fast ping** across your whole history in one tap.
+Set the signing variables `ANARISE_STORE_FILE`, `ANARISE_STORE_PASSWORD`, `ANARISE_KEY_ALIAS`, `ANARISE_KEY_PASSWORD`.
 
-### Trusting servers
-
-ANARISE is a VPN client, not the operator of the servers in the external lists. The availability and proxy-traffic checks show that a server answers at the moment of the check; they say nothing about who runs it or how safe its infrastructure is. Connect only to servers you trust: whoever operates a VPN server can see the outgoing IP address and the network metadata of your connections.
-
-### Building
-Requires the Android SDK and Java 17. `assembleRelease` also needs a keystore path and signing parameters (`ANARISE_STORE_FILE`, `ANARISE_STORE_PASSWORD`, `ANARISE_KEY_ALIAS`, `ANARISE_KEY_PASSWORD`); never keep the signing key in the repository.
-```bash
+~~~bash
 cd android
 ./gradlew assembleRelease
-```
-The compiled APK lands at `app/build/outputs/apk/release/app-release.apk`.
+~~~
 
----
+`app/build/outputs/apk/release/app-release.apk`
 
-## Windows client (/windows)
+## Windows and macOS settings
 
-A lightweight **Windows VPN client** built on .NET 8 WPF, using WebView2 to render its interface.
+Open Server list. For a single server, copy its link and choose Paste link (Paste on Android). For a subscription URL, open Subscriptions. If you enable automatic updates, the app refreshes the subscription every six hours while running
 
-### Main features
-*   **System proxy mode** — switches the user's Windows proxy settings automatically (SOCKS5/HTTP on localhost). The current build still asks for administrator rights at startup, because it also supports TUN mode and firewall control.
-*   **Local proxy authentication** — the SOCKS5 and HTTP ports are protected by a unique login and password; the credentials are visible in the settings and stored alongside the app settings in protected storage. Apps that use the system proxy may ask for them.
-*   **Kill switch** — blocks outgoing traffic through the Windows Firewall if the tunnel drops unexpectedly, while keeping access to the server and the local network.
-*   **Automatic core downloads** — on first run the app fetches stable `xray.exe`, `hysteria.exe` and `mieru.exe` builds from the official GitHub releases and verifies them by SHA-256.
-*   **Live log** — core output appears in real time on the log tab.
-*   **Autostart** and minimising to the system tray.
-*   **External lists** with parallel verification of real HTTPS traffic and automatic sorting.
-*   **Server Explorer** — search servers, filter by region and see the protection state.
+## [Windows](windows)
 
-### Building
-Requires the .NET 8.0 SDK.
-```powershell
+Extract the x64 ZIP and run `Anarise.exe`. Windows prompts for administrator privileges. You can enable startup at login and minimize the app to the system tray.
+
+System proxy mode routes traffic from apps that use Windows proxy settings. Use TUN for other apps. The kill switch uses Windows Firewall to restrict outbound connections if the tunnel drops.
+
+The client uses WPF and WebView2. Building it requires the .NET 8 SDK.
+
+### Build
+
+~~~powershell
 cd windows
 dotnet publish -c Release -r win-x64 --self-contained false
-```
-The build output goes to `bin/Release/net8.0-windows/publish/`.
+~~~
 
----
+`bin/Release/net8.0-windows/win-x64/publish/`
 
-## macOS client (/macos)
+## [macOS](macos)
 
-A lightweight **macOS VPN client** built on .NET 8, using native WebKit (WKWebView) for an identical interface and macOS system utilities for network control.
+Choose the arm64 DMG for Apple Silicon or x64 for Intel. Open the disk image and drag `Anarise.app` into Applications. The app includes the .NET runtime.
 
-### Main features
-*   **macOS system proxy** — switches the SOCKS5/HTTP proxy through the `networksetup` utility, detecting the active network interface (Wi-Fi/Ethernet) on its own.
-*   **Local proxy authentication** — the SOCKS5 and HTTP ports each require their own random credentials; the system proxy receives the same ones, and the accounts are kept in the app's protected settings.
-*   **Shared geo routing** — GeoIP/GeoSite rules apply the same way to VLESS, VMess, NaiveProxy, Hysteria2 and Mieru; the rule format is described in the [documentation](docs/GEO_ROUTING.md).
-*   **TUN mode (`utun85`) and a kill switch through `pfctl`** — tunnels all system traffic and guards against leaks when the VPN connection drops, using the macOS packet filter (`pfctl`).
-*   **Automatic core downloads** — on first run the app fetches `xray`, `hysteria`, `mieru` and `tun2socks` for your Mac's architecture and verifies them by SHA-256.
-*   **The same features and UI** — full support for VLESS, VMess, NaiveProxy, Hysteria2 and Mieru, subscriptions, external catalogues, parallel scanning, speed measurement and encrypted storage (`AES-GCM`, with the key in the macOS Keychain).
-*   **Cross-platform architecture** — self-contained builds (no .NET installation needed) for both Apple Silicon (`arm64` — M1/M2/M3/M4) and Intel (`x64`).
-*   **DMG installer** — a ready disk image with an `/Applications` shortcut and a quick-install script.
+The app has no Apple Developer ID signature. If macOS blocks the first launch, check the source of the download. If you trust the app, choose Open Anyway in System Settings under Privacy & Security.
 
-### Installing and first run on macOS
-1. Download the matching `.dmg` from the [Releases](https://github.com/pasnya/anarise-vpn/releases/latest) page:
-   * **`AnariseVPN-macOS-arm64-...dmg`** — for Macs on **Apple Silicon (M1, M2, M3, M4)**.
-   * **`AnariseVPN-macOS-x64-...dmg`** — for Macs on **Intel (Core i5, i7, i9)** processors.
-2. Open the downloaded `.dmg` and drag **`Anarise.app`** into the **`Applications`** folder.
-3. **Getting past the macOS Gatekeeper warning on first run** (the build is distributed free and open-source without a paid Apple Developer ID subscription, so macOS may show a verification dialog):
-   * **Option 1 (through System Settings — recommended for Apple Silicon M1/M2/M3/M4):**
-     1. Launch `Anarise` from the Applications folder. When the warning appears, click **Done** (or OK).
-     2. Open **System Settings** -> **Privacy & Security**.
-     3. Scroll down to **Security** and, next to the notice about Anarise being blocked, click **Open Anyway**, then enter your Mac password.
-   * **Option 2 (through the Finder context menu — for macOS Monterey/Ventura):**
-     In the Applications folder, right-click `Anarise` (or `Control`-click) -> choose **Open** -> confirm with the **Open** button.
-   * **Option 3 (quickly, in Terminal):**
-     Run the command that clears the quarantine flag:
-     ```bash
-     xattr -cr /Applications/Anarise.app && open /Applications/Anarise.app
-     ```
+The client uses `networksetup` to switch the system proxy and `pfctl` for the TUN kill switch. The macOS Keychain stores the key used to encrypt settings.
 
-### Building
-Requires the .NET 8.0 SDK.
-```bash
+To build on a Mac, install the .NET 8 SDK and run the command for your processor.
+
+### Build
+
+~~~bash
 cd macos
-# Build for Apple Silicon (M1/M2/M3/M4):
+# Apple Silicon
 ./build-macos.sh osx-arm64
 
-# Build for Intel Macs:
+# Intel
 ./build-macos.sh osx-x64
-```
-The result is packaged into a ready app bundle at `macos/Anarise.app` and an installer image with an Applications shortcut: `macos/AnariseVPN-macOS-<arch>.dmg`.
+~~~
 
----
-
-*Built with care for a free and fast internet. Enjoy!*
+`macos/Anarise.app` · `macos/AnariseVPN-macOS-<arch>.dmg`
