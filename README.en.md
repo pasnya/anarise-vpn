@@ -1,18 +1,18 @@
-# ANARISE VPN — Free cross-platform VPN (Android, Windows, macOS)
+# ANARISE VPN
 
 [Русский](README.md) · **English** · [فارسی](README.fa.md)
 
-## A VPN client with built-in public configurations (NaiveProxy, Hysteria2, VLESS, Mieru)
+**A free, open-source VPN client for Android, Windows and macOS.** Supports VLESS, Hysteria2, NaiveProxy and Mieru.
 
-**ANARISE VPN** is a light, fast and completely free open-source VPN client for **Android**, **Windows** and **macOS**. It is built to get past DPI blocking reliably and to protect your privacy online through modern traffic-masking protocols.
+[**Download the latest release**](https://github.com/pasnya/anarise-vpn/releases/latest)
 
----
+## Get connected
 
-## Keywords
+Add a server link or subscription, or choose a public server from the External tab. Third parties operate the public servers. Only connect to servers you trust.
 
-The project is findable under these terms:
-*   `free vpn for android`, `vpn client windows`, `vpn client macos`, `naiveproxy client`, `naiveproxy android client`, `hysteria2 vpn`, `bypass censorship`, `bypass DPI`.
-*   `vless android client`, `vless macos client`, `vless windows client`, `vpn without ads`, `vpn split tunneling`, `salamander obfuscation`, `mieru client`, `mieru client windows`, `mieru android client`, `mieru macos client`.
+- **Auto selection.** Choose Auto to check saved servers and connect based on latency and previous check results.
+- **Server comparison.** Use Test to measure latency and download speed. Sort servers by results and save your favorites.
+- **Subscriptions.** While the app is running, subscriptions with automatic updates enabled refresh every six hours.
 
 ---
 
@@ -31,8 +31,6 @@ Updating an installed app from its own interface is covered in the [update docum
 ## Android client (/android)
 
 The signing rules for Android releases and the pinned certificate fingerprint are described in the [signing passport](docs/ANDROID_RELEASE_SIGNING.md).
-
-A complete and fast **free VPN for Android** with a graphical interface. It works as a **NaiveProxy Android client**, a **VLESS Android client** and a **Mieru Android client**, and gets past current DPI systems.
 
 ### Main features
 *   **NaiveProxy support** — bypasses blocking by masquerading as ordinary Chrome traffic (HTTP/2).
