@@ -6,7 +6,9 @@ ANARISE VPN is a free, open-source VPN client for Android, Windows and macOS. It
 
 [Download the latest release](https://github.com/pasnya/anarise-vpn/releases/latest) · [App updates](docs/IN_APP_UPDATES.md)
 
-## Connect to a server · Open Server list. For a single server, copy its link and choose Paste link (Paste on Android). For a subscription URL, open Subscriptions. If you enable automatic updates, the app refreshes the subscription every six hours while running.
+## Connect to a server
+
+Open Server list. For a single server, copy its link and choose Paste link (Paste on Android). For a subscription URL, open Subscriptions. If you enable automatic updates, the app refreshes the subscription every six hours while running.
 
 You can also choose a public server on the External tab. Third parties operate these servers. A successful test tells you that traffic went through the server. It tells you nothing about how the operator handles your data.
 
@@ -16,9 +18,7 @@ Select a server card to connect. If you have several saved servers, choose Auto 
 
 Disconnect the VPN and choose Test on a server card to measure latency or download speed. Each speed test uses about 2 MB of data. Sort by the results and star servers to save them to Favorites.
 
-[How Auto works](docs/SMART_CONNECTION.md) · [Subscriptions, speed tests and history cleanup](docs/SUBSCRIPTIONS_AND_SPEED.md)
-
-On first launch, the Windows and macOS clients download networking components and check their SHA-256 hashes. You can enable authentication for local SOCKS5 and HTTP proxies in Settings. [Routing rules](docs/GEO_ROUTING.md)
+[How Auto works](docs/SMART_CONNECTION.md) · [Subscriptions, speed tests and history cleanup](docs/SUBSCRIPTIONS_AND_SPEED.md) · [Routing rules](docs/GEO_ROUTING.md)
 
 ## [Android](android)
 
@@ -39,7 +39,7 @@ cd android
 
 ## Windows and macOS settings
 
-Open Server list. For a single server, copy its link and choose Paste link (Paste on Android). For a subscription URL, open Subscriptions. If you enable automatic updates, the app refreshes the subscription every six hours while running
+On first launch, the Windows and macOS clients download networking components and check their SHA-256 hashes. You can enable authentication for local SOCKS5 and HTTP proxies in Settings.
 
 ## [Windows](windows)
 
