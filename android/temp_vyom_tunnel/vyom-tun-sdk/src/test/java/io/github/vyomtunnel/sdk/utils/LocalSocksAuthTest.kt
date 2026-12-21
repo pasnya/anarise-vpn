@@ -81,6 +81,8 @@ class LocalSocksAuthTest {
                 server = "1.2.3.4:443",
                 username = "server-user",
                 password = "server-pass",
+                multiplexing = "MULTIPLEXING_LOW",
+                transport = "TCP",
                 socksUsername = "uMieru",
                 socksPassword = "pMieru"
             )
