@@ -36,6 +36,7 @@ kotlin {
 
 dependencies {
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
 }
