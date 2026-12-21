@@ -20,6 +20,7 @@ import hev.htproxy.TProxyService
 import io.github.vyomtunnel.core.NativeEngine
 import io.github.vyomtunnel.sdk.utils.HysteriaEngine
 import io.github.vyomtunnel.sdk.utils.LinkParser
+import io.github.vyomtunnel.sdk.utils.LocalSocksAuth
 import io.github.vyomtunnel.sdk.utils.MieruEngine
 import io.github.vyomtunnel.sdk.utils.VyomLogger
 import java.io.File
@@ -152,10 +153,7 @@ class VyomVpnService : TProxyService() {
 
             when {
                 LinkParser.isMieruConfig(config) || LinkParser.isHysteria2Config(config) -> startVpn(config)
-                else -> {
-                    NativeEngine.stopXray()
-                    NativeEngine.startXray(config, filesDir.absolutePath)
-                }
+                else -> startVpn(config)
             }
         }
 
@@ -226,6 +224,7 @@ class VyomVpnService : TProxyService() {
                 NativeEngine.stopXray()
                 HysteriaEngine.stop()
                 MieruEngine.stop()
+                LocalSocksAuth.clear(this)
                 TProxyStopService()
                 closeTun()
                 Thread.sleep(500)
@@ -241,6 +240,10 @@ class VyomVpnService : TProxyService() {
                 val multiplexing = obj.optString("multiplexing", "MULTIPLEXING_LOW")
                 val transport = obj.optString("transport", "TCP")
 
+                // Generate random per-session credentials for local SOCKS5 bridge
+                val socksAuth = LocalSocksAuth.generate()
+                LocalSocksAuth.save(this, socksAuth)
+
                 // Start Mieru engine
                 MieruEngine.start(
                     context = this,
@@ -249,6 +252,8 @@ class VyomVpnService : TProxyService() {
                     password = password,
                     multiplexing = multiplexing,
                     transport = transport,
+                    socksUsername = socksAuth.username,
+                    socksPassword = socksAuth.password,
                     logCallback = { msg ->
                         VyomLogger.i(this, msg)
                     }
@@ -293,15 +298,9 @@ class VyomVpnService : TProxyService() {
                 VyomLogger.i(this, "TUN OK FD=$fd")
 
                 val tunFile = File(filesDir, "tun.yaml")
-                tunFile.writeText("""
-                tunnel:
-                  mtu: 1350
-                  ipv4: 26.26.26.1
-                socks5:
-                  address: 127.0.0.1
-                  port: 20808
-                  udp: udp
-                """.trimIndent())
+                tunFile.writeText(LocalSocksAuth.tunYaml(socksAuth))
+                tunFile.setReadable(false, false)
+                tunFile.setReadable(true, true)
 
                 TProxyStartService(tunFile.absolutePath, fd)
 
@@ -334,6 +333,7 @@ class VyomVpnService : TProxyService() {
                 NativeEngine.stopXray()
                 HysteriaEngine.stop()
                 MieruEngine.stop()
+                LocalSocksAuth.clear(this)
                 TProxyStopService()
                 closeTun()
                 Thread.sleep(500)
@@ -351,6 +351,10 @@ class VyomVpnService : TProxyService() {
                 val obfsPassword = obj.optString("obfs_password", "")
                 val alpn = obj.optString("alpn", "")
 
+                // Generate random per-session credentials for local SOCKS5 bridge
+                val socksAuth = LocalSocksAuth.generate()
+                LocalSocksAuth.save(this, socksAuth)
+
                 // Start Hysteria2 engine
                 HysteriaEngine.start(
                     context = this,
@@ -361,6 +365,8 @@ class VyomVpnService : TProxyService() {
                     obfsType = obfsType,
                     obfsPassword = obfsPassword,
                     alpn = alpn,
+                    socksUsername = socksAuth.username,
+                    socksPassword = socksAuth.password,
                     logCallback = { msg ->
                         VyomLogger.i(this, msg)
                     }
@@ -405,15 +411,9 @@ class VyomVpnService : TProxyService() {
                 VyomLogger.i(this, "TUN OK FD=$fd")
 
                 val tunFile = File(filesDir, "tun.yaml")
-                tunFile.writeText("""
-                tunnel:
-                  mtu: 1350
-                  ipv4: 26.26.26.1
-                socks5:
-                  address: 127.0.0.1
-                  port: 20808
-                  udp: udp
-                """.trimIndent())
+                tunFile.writeText(LocalSocksAuth.tunYaml(socksAuth))
+                tunFile.setReadable(false, false)
+                tunFile.setReadable(true, true)
 
                 TProxyStartService(tunFile.absolutePath, fd)
 
@@ -444,12 +444,18 @@ class VyomVpnService : TProxyService() {
                 NativeEngine.stopXray()
                 HysteriaEngine.stop()
                 MieruEngine.stop()
+                LocalSocksAuth.clear(this)
                 TProxyStopService()
                 closeTun()
                 Thread.sleep(500)
 
                 NativeEngine.initNative(this)
-                val resolvedXrayConfig = applyGeoRouting(resolveXrayConfigDoh(xrayConfig))
+                val socksAuth = LocalSocksAuth.generate()
+                LocalSocksAuth.save(this, socksAuth)
+                val resolvedXrayConfig = LocalSocksAuth.applyToXrayConfig(
+                    applyGeoRouting(resolveXrayConfigDoh(xrayConfig)),
+                    socksAuth
+                )
 
                 val result = NativeEngine.startXray(resolvedXrayConfig, assetPath)
                 VyomLogger.i(this, "Xray started: $result")
@@ -492,15 +498,9 @@ class VyomVpnService : TProxyService() {
                 VyomLogger.i(this, "TUN OK FD=$fd")
 
                 val tunFile = File(filesDir, "tun.yaml")
-                tunFile.writeText("""
-                tunnel:
-                  mtu: 1350
-                  ipv4: 26.26.26.1
-                socks5:
-                  address: 127.0.0.1
-                  port: 20808
-                  udp: udp
-                """.trimIndent())
+                tunFile.writeText(LocalSocksAuth.tunYaml(socksAuth))
+                tunFile.setReadable(false, false)
+                tunFile.setReadable(true, true)
 
                 TProxyStartService(tunFile.absolutePath, fd)
 
@@ -553,6 +553,7 @@ class VyomVpnService : TProxyService() {
                 NativeEngine.stopXray()
                 HysteriaEngine.stop()
                 MieruEngine.stop()
+                LocalSocksAuth.clear(this)
 
                 notifyStatus(VyomState.DISCONNECTED)
                 stopSelf()

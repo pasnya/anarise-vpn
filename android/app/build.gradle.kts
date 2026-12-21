@@ -31,8 +31,8 @@ android {
         applicationId = "io.github.pasnya.anarise"
         minSdk = 24
         targetSdk = 36
-        versionCode = 40
-        versionName = "1.5.0"
+        versionCode = 41
+        versionName = "1.5.1"
         ndk {
             abiFilters.add("arm64-v8a")
         }

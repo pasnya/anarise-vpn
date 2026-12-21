@@ -44,6 +44,8 @@ object HysteriaEngine {
         obfsType: String = "",
         obfsPassword: String = "",
         alpn: String = "",
+        socksUsername: String = "",
+        socksPassword: String = "",
         logCallback: ((String) -> Unit)? = null
     ) {
         stop()
@@ -60,8 +62,12 @@ object HysteriaEngine {
 
         // Generate YAML config
         val configFile = File(filesDir, CONFIG_NAME)
-        val configContent = buildConfig(server, auth, sni, insecure, obfsType, obfsPassword, alpn)
+        val configContent = buildConfig(
+            server, auth, sni, insecure, obfsType, obfsPassword, alpn, socksUsername, socksPassword
+        )
         configFile.writeText(configContent)
+        configFile.setReadable(false, false)
+        configFile.setReadable(true, true)
 
         Log.i(TAG, "Starting Hysteria2: server=$server, obfs=$obfsType")
 
@@ -139,7 +145,9 @@ object HysteriaEngine {
         insecure: Boolean,
         obfsType: String,
         obfsPassword: String,
-        alpn: String = ""
+        alpn: String = "",
+        socksUsername: String = "",
+        socksPassword: String = ""
     ): String {
         val sb = StringBuilder()
 
@@ -176,6 +184,10 @@ object HysteriaEngine {
         // SOCKS5 proxy — same port as Xray uses
         sb.appendLine("socks5:")
         sb.appendLine("  listen: 127.0.0.1:$SOCKS_PORT")
+        if (socksUsername.isNotEmpty() && socksPassword.isNotEmpty()) {
+            sb.appendLine("  username: \"$socksUsername\"")
+            sb.appendLine("  password: \"$socksPassword\"")
+        }
 
         return sb.toString()
     }

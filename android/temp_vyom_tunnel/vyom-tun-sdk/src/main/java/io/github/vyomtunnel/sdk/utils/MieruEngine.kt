@@ -28,6 +28,8 @@ object MieruEngine {
         multiplexing: String = "MULTIPLEXING_LOW",
         transport: String = "TCP",
         rpcPort: Int = 20810,
+        socksUsername: String = "",
+        socksPassword: String = "",
         logCallback: ((String) -> Unit)? = null
     ) {
         stop()
@@ -44,8 +46,10 @@ object MieruEngine {
 
         // Generate JSON config
         val configFile = File(filesDir, CONFIG_NAME)
-        val configContent = buildConfig(server, username, password, multiplexing, transport, rpcPort)
+        val configContent = buildConfig(server, username, password, multiplexing, transport, rpcPort, socksUsername, socksPassword)
         configFile.writeText(configContent)
+        configFile.setReadable(false, false)
+        configFile.setReadable(true, true)
 
         Log.i(TAG, "Starting Mieru: server=$server, username=$username")
 
@@ -111,7 +115,9 @@ object MieruEngine {
         password: String,
         multiplexing: String,
         transport: String,
-        rpcPort: Int = 20810
+        rpcPort: Int = 20810,
+        socksUsername: String = "",
+        socksPassword: String = ""
     ): String {
         val json = JSONObject()
         
@@ -162,6 +168,16 @@ object MieruEngine {
         json.put("rpcPort", rpcPort)
         json.put("socks5Port", SOCKS_PORT)
         json.put("socks5ListenLAN", false)
+        if (socksUsername.isNotEmpty() && socksPassword.isNotEmpty()) {
+            json.put(
+                "socks5Authentication",
+                JSONArray().put(
+                    JSONObject()
+                        .put("user", socksUsername)
+                        .put("password", socksPassword)
+                )
+            )
+        }
         json.put("loggingLevel", "INFO")
 
         return json.toString(2)

@@ -284,20 +284,25 @@ object VyomVpnManager {
                     return@synchronized TrafficProbeResult(TrafficProbeStatus.MISSING_ENGINE)
             }
             started = true
+            val socksAuth = io.github.vyomtunnel.sdk.utils.LocalSocksAuth.generate()
+            io.github.vyomtunnel.sdk.utils.LocalSocksAuth.setProbeCredentials(socksAuth)
             when {
                 isHysteria -> HysteriaEngine.start(context,
                     server = params.getString("server"), auth = params.getString("auth"),
                     sni = params.optString("sni"), insecure = params.optBoolean("insecure", false),
-                    obfsType = params.optString("obfs_type"), obfsPassword = params.optString("obfs_password"), alpn = params.optString("alpn"))
+                    obfsType = params.optString("obfs_type"), obfsPassword = params.optString("obfs_password"),
+                    alpn = params.optString("alpn"),
+                    socksUsername = socksAuth.username, socksPassword = socksAuth.password)
                 isMieru -> MieruEngine.start(context,
                     server = params.getString("server"), username = params.getString("username"), password = params.getString("password"),
                     multiplexing = params.optString("multiplexing", "MULTIPLEXING_LOW"), transport = params.optString("transport", "TCP"),
-                    rpcPort = java.net.ServerSocket(0).use { it.localPort })
+                    rpcPort = java.net.ServerSocket(0).use { it.localPort },
+                    socksUsername = socksAuth.username, socksPassword = socksAuth.password)
                 else -> {
                     AssetUtils.copyAssets(context)
                     params.put("routing", org.json.JSONObject().put("domainStrategy", "AsIs").put("rules", org.json.JSONArray().put(
                         org.json.JSONObject().put("type", "field").put("network", "tcp,udp").put("outboundTag", "proxy"))))
-                    val probeConfig = params.toString()
+                    val probeConfig = io.github.vyomtunnel.sdk.utils.LocalSocksAuth.applyToXrayConfig(params.toString(), socksAuth)
                     if (NativeEngine.validateConfig(probeConfig, context.filesDir.absolutePath) != null)
                         return@synchronized TrafficProbeResult(TrafficProbeStatus.INVALID_CONFIG)
                     NativeEngine.startXray(probeConfig, context.filesDir.absolutePath)
@@ -319,6 +324,7 @@ object VyomVpnManager {
         } catch (_: Exception) {
             TrafficProbeResult(TrafficProbeStatus.ENGINE_START_FAILED)
         } finally {
+            io.github.vyomtunnel.sdk.utils.LocalSocksAuth.setProbeCredentials(null)
             if (started) runCatching {
                 when { isHysteria -> HysteriaEngine.stop(); isMieru -> MieruEngine.stop(); else -> NativeEngine.stopXray() }
             }
@@ -564,9 +570,10 @@ object VyomVpnManager {
             .getBoolean(KEY_KILL_SWITCH, false)
     }
 
-    fun fetchIpInfo(callback: (VyomIpInfo?) -> Unit) {
+    fun fetchIpInfo(context: Context? = null, callback: (VyomIpInfo?) -> Unit) {
         kotlin.concurrent.thread {
             try {
+                io.github.vyomtunnel.sdk.utils.LocalSocksAuth.ensureAuthenticator(context)
                 val proxy = java.net.Proxy(
                     java.net.Proxy.Type.SOCKS,
                     java.net.InetSocketAddress("127.0.0.1", 20808)

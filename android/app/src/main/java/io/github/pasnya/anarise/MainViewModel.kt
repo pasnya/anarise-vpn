@@ -548,7 +548,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun fetchExitIp() {
         _exitIpInfo.value = null
-        VyomVpnManager.fetchIpInfo { info ->
+        VyomVpnManager.fetchIpInfo(getApplication()) { info ->
             _exitIpInfo.value = info
         }
     }
