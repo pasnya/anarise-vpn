@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -879,6 +881,69 @@ fun DashboardScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                var customListUrl by remember { mutableStateOf("") }
+                val filePicker = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.OpenDocument()
+                ) { uri ->
+                    if (uri != null) {
+                        runCatching {
+                            val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                                val max = 4 * 1024 * 1024
+                                val out = java.io.ByteArrayOutputStream()
+                                val buf = ByteArray(8192)
+                                while (true) {
+                                    val n = input.read(buf)
+                                    if (n < 0) break
+                                    if (out.size() + n > max) error(tr("Размер списка превышает 4 МиБ.", "The list file exceeds 4 MiB."))
+                                    out.write(buf, 0, n)
+                                }
+                                out.toByteArray()
+                            } ?: error(tr("Не удалось прочитать файл", "Could not read file"))
+                            viewModel.fetchAndCheckExternalConfigs(
+                                customContent = String(bytes, Charsets.UTF_8),
+                                customName = uri.lastPathSegment ?: "file"
+                            )
+                        }.onFailure { err ->
+                            Toast.makeText(context, err.message ?: tr("Не удалось прочитать файл", "Could not read file"), Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = customListUrl,
+                    onValueChange = { customListUrl = it },
+                    placeholder = { Text(tr("Ссылка на свой список (https://...)", "Custom list URL (https://...)"), fontSize = 12.sp) },
+                    singleLine = true,
+                    enabled = !externalLoading,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val url = customListUrl.trim()
+                            if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
+                                Toast.makeText(context, tr("Введите HTTP или HTTPS ссылку", "Enter an HTTP or HTTPS link"), Toast.LENGTH_SHORT).show()
+                            } else {
+                                viewModel.fetchAndCheckExternalConfigs(customUrl = url)
+                            }
+                        },
+                        enabled = !externalLoading,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(tr("Проверить", "Check"), fontSize = 13.sp)
+                    }
+                    OutlinedButton(
+                        onClick = { filePicker.launch(arrayOf("*/*")) },
+                        enabled = !externalLoading,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(tr("Из файла", "From file"), fontSize = 13.sp)
                     }
                 }
                 Spacer(modifier = Modifier.height(8.dp))

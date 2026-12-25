@@ -229,6 +229,20 @@ fun SettingsScreen(
                 OutlinedButton(onClick = onDiagnostics, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("Диагностика · журнал соединения", "Diagnostics · Connection log"))
                 }
+                val appVersion = remember(context) {
+                    runCatching {
+                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+                    }.getOrDefault("")
+                }
+                if (appVersion.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = tr("Версия: v$appVersion", "Version: v$appVersion"),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
             }
         }
     }

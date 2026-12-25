@@ -837,7 +837,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _externalStatusText.value = tr("Проверка остановлена пользователем.", "Check canceled.")
     }
 
-    fun fetchAndCheckExternalConfigs() {
+    fun fetchAndCheckExternalConfigs(
+        customUrl: String? = null,
+        customContent: String? = null,
+        customName: String? = null
+    ) {
         if (_externalLoading.value) return
         if (_vpnState.value == VyomState.CONNECTED || _vpnState.value == VyomState.CONNECTING) {
             _externalStatusText.value = tr("Отключите VPN перед проверкой внешнего списка", "Disconnect the VPN before checking external servers")
@@ -846,31 +850,61 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         externalAttemptAt = System.currentTimeMillis()
         _externalLoading.value = true
         _externalConfigs.value = emptyList()
-        _externalStatusText.value = tr("Загрузка свежих списков GitHub...", "Loading fresh GitHub lists...")
+        _externalStatusText.value = when {
+            !customUrl.isNullOrBlank() -> tr("Загрузка списка по ссылке...", "Loading list from URL...")
+            customContent != null -> tr("Чтение списка из файла...", "Reading list from file...")
+            else -> tr("Загрузка свежих списков GitHub...", "Loading fresh GitHub lists...")
+        }
         externalScanJob = viewModelScope.launch {
             try {
-                val sources = ExternalSources.load(getApplication())
-                val sourceLists = coroutineScope {
-                    sources.map { source -> async(Dispatchers.IO) {
-                        var links: List<String> = emptyList()
-                        for (url in listOf(source.url, source.mirrorUrl)) {
-                            try {
-                                links = ExternalSources.parse(fetchSubscriptionContent(url, 4 * 1024 * 1024))
-                                if (links.isEmpty()) throw java.io.IOException(tr("Нет поддерживаемых конфигураций", "No supported configurations"))
-                                _logs.update { (it + (tr("${source.name}: ${links.size} конфигураций", "${source.name}: ${links.size} configurations") + if (url == source.url) "" else tr(" (зеркало GitHub)", " (GitHub mirror)"))).takeLast(500) }
-                                break
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) {
-                                _logs.update { (it + ("${source.name}: ошибка загрузки (${e.javaClass.simpleName})" + if (url == source.url) "; проверяю зеркало" else "")).takeLast(500) }
+                val loaded: Int
+                val totalSources: Int
+                val uniqueLinks: List<String>
+                if (!customUrl.isNullOrBlank()) {
+                    val trimmedUrl = customUrl.trim()
+                    if (!trimmedUrl.startsWith("https://", ignoreCase = true) && !trimmedUrl.startsWith("http://", ignoreCase = true)) {
+                        _externalStatusText.value = tr("Введите HTTP или HTTPS ссылку", "Enter an HTTP or HTTPS link")
+                        return@launch
+                    }
+                    val content = withContext(Dispatchers.IO) { fetchSubscriptionContent(trimmedUrl, 4 * 1024 * 1024) }
+                    val parsed = parseCustomExternalList(content)
+                    uniqueLinks = parsed
+                    loaded = if (parsed.isNotEmpty()) 1 else 0
+                    totalSources = 1
+                } else if (customContent != null) {
+                    val parsed = parseCustomExternalList(customContent)
+                    uniqueLinks = parsed
+                    loaded = if (parsed.isNotEmpty()) 1 else 0
+                    totalSources = 1
+                    val label = customName?.takeIf { it.isNotBlank() } ?: tr("файл", "file")
+                    if (parsed.isNotEmpty()) {
+                        _logs.update { (it + "$label: ${parsed.size}").takeLast(500) }
+                    }
+                } else {
+                    val sources = ExternalSources.load(getApplication())
+                    val sourceLists = coroutineScope {
+                        sources.map { source -> async(Dispatchers.IO) {
+                            var links: List<String> = emptyList()
+                            for (url in listOf(source.url, source.mirrorUrl)) {
+                                try {
+                                    links = ExternalSources.parse(fetchSubscriptionContent(url, 4 * 1024 * 1024))
+                                    if (links.isEmpty()) throw java.io.IOException(tr("Нет поддерживаемых конфигураций", "No supported configurations"))
+                                    _logs.update { (it + (tr("${source.name}: ${links.size} конфигураций", "${source.name}: ${links.size} configurations") + if (url == source.url) "" else tr(" (зеркало GitHub)", " (GitHub mirror)"))).takeLast(500) }
+                                    break
+                                } catch (e: CancellationException) { throw e }
+                                catch (e: Exception) {
+                                    _logs.update { (it + ("${source.name}: ошибка загрузки (${e.javaClass.simpleName})" + if (url == source.url) "; проверяю зеркало" else "")).takeLast(500) }
+                                }
                             }
-                        }
-                        links
-                    } }.awaitAll()
+                            links
+                        } }.awaitAll()
+                    }
+                    loaded = sourceLists.count { it.isNotEmpty() }
+                    totalSources = sources.size
+                    uniqueLinks = ExternalSources.interleave(sourceLists)
                 }
-                val loaded = sourceLists.count { it.isNotEmpty() }
-                val uniqueLinks = ExternalSources.interleave(sourceLists)
                 if (uniqueLinks.isEmpty()) {
-                    _externalStatusText.value = tr("Не удалось получить поддерживаемые конфигурации: источников с ошибками ${sources.size - loaded}/${sources.size}. Подробности в логах.", "Could not load supported configurations. Check your internet and retry.")
+                    _externalStatusText.value = tr("Не удалось получить поддерживаемые конфигурации: источников с ошибками ${totalSources - loaded}/$totalSources. Подробности в логах.", "Could not load supported configurations. Check your internet and retry.")
                     _externalConfigs.value = emptyList()
                     return@launch
                 }
@@ -880,7 +914,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val failures = mutableMapOf<TrafficProbeStatus, Int>()
                 val semaphore = kotlinx.coroutines.sync.Semaphore(30)
                 for (batch in uniqueLinks.chunked(EXTERNAL_CONFIG_BATCH_SIZE)) {
-                    _externalStatusText.value = tr("Проверка конфигураций (${completedCount.get()}/${uniqueLinks.size}); источников: $loaded/${sources.size}...", "Checking configurations (${completedCount.get()}/${uniqueLinks.size}) · sources $loaded/${sources.size}...")
+                    _externalStatusText.value = tr("Проверка конфигураций (${completedCount.get()}/${uniqueLinks.size}); источников: $loaded/$totalSources...", "Checking configurations (${completedCount.get()}/${uniqueLinks.size}) · sources $loaded/$totalSources...")
                     val candidates = coroutineScope {
                         batch.map { link -> async(Dispatchers.IO) {
                             semaphore.acquire()
@@ -924,12 +958,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val status = if (verified.isNotEmpty()) tr("Трафик подтверждён: $full, частичная доступность: $partial", "Verified $full, limited $partial")
                     else if (localErrors > 0) tr("Трафик не подтверждён; ошибок проверки: $localErrors. Подробности в логах.", "Could not verify traffic. Check your connection and retry.")
                     else tr("Рабочий HTTPS-трафик не подтверждён", "No verified HTTPS traffic")
-                _externalStatusText.value = tr("$status (проверено: $trafficChecks/${uniqueLinks.size}; источников: $loaded/${sources.size})", "$status (checked $trafficChecks/${uniqueLinks.size} · sources $loaded/${sources.size})")
+                _externalStatusText.value = tr("$status (проверено: $trafficChecks/${uniqueLinks.size}; источников: $loaded/$totalSources)", "$status (checked $trafficChecks/${uniqueLinks.size} · sources $loaded/$totalSources)")
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 _externalStatusText.value = tr("Проверьте интернет и повторите проверку.", "Check your internet and retry.")
             } finally { _externalLoading.value = false }
         }
+    }
+
+    private fun parseCustomExternalList(content: String): List<String> {
+        val links = ExternalSources.parse(content).toMutableList()
+        if (links.isEmpty()) {
+            val trimmed = content.trim()
+            val decoded = runCatching {
+                String(android.util.Base64.decode(trimmed, android.util.Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrDefault(trimmed)
+            if (Regex("type:\\s*['\"]?mieru").containsMatchIn(decoded)) {
+                links.add(decoded)
+            }
+        }
+        return links.distinct()
     }
 
     private suspend fun measureTcpLatency(host: String, port: Int): Long = withContext(Dispatchers.IO) {
