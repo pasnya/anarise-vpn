@@ -206,7 +206,17 @@
                             </button>
                         </div>
                     </div>
+                    <div class="custom-list-bar">
+                        <input id="input-custom-list-url" type="url" placeholder="Ссылка на свой список (https://...)" autocomplete="off">
+                        <button id="btn-check-custom-url" class="action-btn" type="button">Проверить</button>
+                        <button id="btn-check-custom-file" class="action-btn" type="button">Из файла</button>
+                        <input id="input-custom-list-file" type="file" accept=".txt,.conf,.yaml,.yml,.json,.list" hidden>
+                    </div>
                     <div id="external-status" class="status-info">Загрузка внешних серверов...</div>
+                    <div id="external-scan-hint" class="external-scan-hint hidden" role="status" aria-live="polite">
+                        <span class="scan-spinner" aria-hidden="true"></span>
+                        <span id="external-scan-tip"></span>
+                    </div>
                     <div id="external-list" class="servers-list">
                         <!-- External Server cards added here dynamically -->
                     </div>

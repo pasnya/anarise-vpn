@@ -332,6 +332,13 @@ public sealed class MacAppController
                     _ = ScanExternalSourcesAsync();
                     break;
 
+                case "checkCustomExternalList":
+                    _ = ScanExternalSourcesAsync(
+                        node?["url"]?.ToString(),
+                        node?["content"]?.ToString(),
+                        node?["name"]?.ToString());
+                    break;
+
                 case "cancelExternal":
                     externalScanCts?.Cancel();
                     PostToUi(new { action = "updateExternalScanning", scanning = false });
@@ -1257,7 +1264,7 @@ public sealed class MacAppController
         await Task.WhenAll(tasks);
     }
 
-    private async Task ScanExternalSourcesAsync()
+    private async Task ScanExternalSourcesAsync(string? customUrl = null, string? customContent = null, string? customName = null)
     {
         if (externalScanInProgress) return;
         if (isConnected)
@@ -1286,16 +1293,35 @@ public sealed class MacAppController
                 return;
             }
 
-            PostToUi(new { action = "updateExternalStatus", statusText = "Загрузка свежих списков GitHub..." });
-            string catalogPath = Program.ResolveResourcePath("external-sources.json");
-            var sources = ExternalSources.Load(catalogPath);
-            var loaded = await ExternalSourceLoader.FetchAsync(sources, LogToUi);
+            SourceLoadResult loaded;
+            int totalSources;
+            if (!string.IsNullOrWhiteSpace(customUrl))
+            {
+                PostToUi(new { action = "updateExternalStatus", statusText = "Загрузка списка по ссылке..." });
+                loaded = await ExternalSourceLoader.FetchCustomUrlAsync(customUrl, LogToUi);
+                totalSources = 1;
+            }
+            else if (customContent != null)
+            {
+                string label = string.IsNullOrWhiteSpace(customName) ? "файл" : customName.Trim();
+                PostToUi(new { action = "updateExternalStatus", statusText = $"Чтение списка из {label}..." });
+                loaded = ExternalSourceLoader.ParseCustomContent(customContent, label, LogToUi);
+                totalSources = 1;
+            }
+            else
+            {
+                PostToUi(new { action = "updateExternalStatus", statusText = "Загрузка свежих списков GitHub..." });
+                string catalogPath = Program.ResolveResourcePath("external-sources.json");
+                var sources = ExternalSources.Load(catalogPath);
+                loaded = await ExternalSourceLoader.FetchAsync(sources, LogToUi);
+                totalSources = sources.Count;
+            }
             var uniqueLinks = loaded.Links;
 
             if (uniqueLinks.Count == 0)
             {
                 PostToUi(new { action = "updateExternalConfigs", configs = Array.Empty<object>() });
-                PostToUi(new { action = "updateExternalStatus", statusText = $"Не удалось получить поддерживаемые конфигурации: источников с ошибками {loaded.FailedSources}/{sources.Count}." });
+                PostToUi(new { action = "updateExternalStatus", statusText = $"Не удалось получить поддерживаемые конфигурации: источников с ошибками {loaded.FailedSources}/{totalSources}." });
                 return;
             }
 
@@ -1304,7 +1330,7 @@ public sealed class MacAppController
                 uniqueLinks,
                 MeasurePingAsync,
                 VerifyProxyTrafficAsync,
-                checkedCount => PostToUi(new { action = "updateExternalStatus", statusText = $"Проверка конфигураций ({checkedCount}/{uniqueLinks.Count}); источников: {loaded.LoadedSources}/{sources.Count}..." }),
+                checkedCount => PostToUi(new { action = "updateExternalStatus", statusText = $"Проверка конфигураций ({checkedCount}/{uniqueLinks.Count}); источников: {loaded.LoadedSources}/{totalSources}..." }),
                 trafficCount => PostToUi(new { action = "updateExternalStatus", statusText = $"Проверка HTTPS через VPN (проверено: {trafficCount}, найдено: {live.Count})..." }),
                 configBatchSize: ExternalConfigBatchSize,
                 trafficBatchSize: ExternalTrafficBatchSize,
@@ -1344,7 +1370,7 @@ public sealed class MacAppController
             string status = sortedConfigs.Count > 0 ? $"Трафик подтверждён: {full}, частичная доступность: {partial}"
                 : localErrors > 0 ? $"Трафик не подтверждён; ошибок проверки: {localErrors}."
                 : "Рабочий HTTPS-трафик не подтверждён";
-            PostToUi(new { action = "updateExternalStatus", statusText = status + $" (проверено: {scanResult.TrafficChecks}/{uniqueLinks.Count}; источников: {loaded.LoadedSources}/{sources.Count})" });
+            PostToUi(new { action = "updateExternalStatus", statusText = status + $" (проверено: {scanResult.TrafficChecks}/{uniqueLinks.Count}; источников: {loaded.LoadedSources}/{totalSources})" });
         }
         catch (OperationCanceledException)
         {

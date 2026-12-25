@@ -314,12 +314,22 @@ function handleHostMessage(msg) {
         case 'updateExternalStatus':
             document.getElementById('external-status').innerText = hostText(appState.scanStatus = msg.statusText);
             break;
-        case 'updateExternalScanning':
+        case 'updateExternalScanning': {
             const cancelBtn = document.getElementById('btn-cancel-external');
+            const refreshBtn = document.getElementById('btn-refresh-external');
             if (cancelBtn) {
                 cancelBtn.classList.toggle('hidden', !msg.scanning);
             }
+            if (refreshBtn) {
+                refreshBtn.disabled = !!msg.scanning;
+            }
+            for (const id of ['input-custom-list-url', 'btn-check-custom-url', 'btn-check-custom-file']) {
+                const el = document.getElementById(id);
+                if (el) el.disabled = !!msg.scanning;
+            }
+            setExternalScanHint(!!msg.scanning);
             break;
+        }
         case 'addLog':
             appendLogLine(msg.log);
             break;
@@ -467,6 +477,40 @@ document.addEventListener('DOMContentLoaded', () => {
         else appState.favorites.forEach(link => sendToHost('checkServerPing', {link}));
     });
     document.getElementById('btn-refresh-external').addEventListener('click', () => requestExternalRefresh(true));
+    const customUrlInput = document.getElementById('input-custom-list-url');
+    const customUrlBtn = document.getElementById('btn-check-custom-url');
+    const customFileBtn = document.getElementById('btn-check-custom-file');
+    const customFileInput = document.getElementById('input-custom-list-file');
+    if (customUrlBtn && customUrlInput) {
+        const submitCustomUrl = () => {
+            const url = customUrlInput.value.trim();
+            if (!/^https?:\/\//i.test(url)) {
+                showToast(t('Введите HTTP или HTTPS ссылку'));
+                return;
+            }
+            sendToHost('checkCustomExternalList', { url });
+        };
+        customUrlBtn.addEventListener('click', submitCustomUrl);
+        customUrlInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') submitCustomUrl();
+        });
+    }
+    if (customFileBtn && customFileInput) {
+        customFileBtn.addEventListener('click', () => {
+            customFileInput.value = '';
+            customFileInput.click();
+        });
+        customFileInput.addEventListener('change', async () => {
+            const file = customFileInput.files && customFileInput.files[0];
+            if (!file) return;
+            if (file.size > 4 * 1024 * 1024) {
+                showToast(t('Размер списка превышает 4 МиБ.'));
+                return;
+            }
+            const content = await file.text();
+            sendToHost('checkCustomExternalList', { content, name: file.name });
+        });
+    }
     const cancelExternalBtn = document.getElementById('btn-cancel-external');
     if (cancelExternalBtn) {
         cancelExternalBtn.addEventListener('click', () => sendToHost('cancelExternal'));
@@ -1024,6 +1068,34 @@ function getRegionForServer(link) {
     if (/new york|los angeles|chicago|canada|america|usa|miami|сша|канад|америк|нью-йорк/.test(value)) return 'america';
     if (/amsterdam|frankfurt|germany|london|paris|europe|netherlands|finland|sweden|poland|германи|нидерланд|франци|финлянди|польш|европ|амстердам|лондон|париж/.test(value)) return 'europe';
     return 'unknown';
+}
+
+const EXTERNAL_SCAN_TIPS = [
+    'Обычный пинг показывает почти все публичные серверы рабочими, но при реальном подключении многие не открывают ни одного сайта. Поэтому здесь каждый сервер проходит настоящую проверку трафика.',
+    'Публичные списки быстро устаревают: часть адресов уже не отвечает, часть режется по дороге. Проверка запускает ядро и пробует загрузить тестовые страницы через туннель.',
+    'Показываем только серверы, через которые действительно открываются сайты. Так проще сразу подключиться, а не перебирать десятки пустых карточек вручную.',
+    'Проверка занимает время, потому что серверы тестируются реальными HTTPS-запросами. Как только найдутся рабочие, они появятся в списке сразу.',
+    'Если ждать не хочется, нажмите «Стоп» и подключитесь к любому уже найденному серверу из списка.'
+];
+let externalScanTipTimer = null;
+let externalScanTipIndex = 0;
+
+function setExternalScanHint(scanning) {
+    const hint = document.getElementById('external-scan-hint');
+    const tip = document.getElementById('external-scan-tip');
+    if (!hint || !tip) return;
+    if (externalScanTipTimer) {
+        clearInterval(externalScanTipTimer);
+        externalScanTipTimer = null;
+    }
+    hint.classList.toggle('hidden', !scanning);
+    if (!scanning) return;
+    externalScanTipIndex = 0;
+    tip.textContent = t(EXTERNAL_SCAN_TIPS[externalScanTipIndex]);
+    externalScanTipTimer = setInterval(() => {
+        externalScanTipIndex = (externalScanTipIndex + 1) % EXTERNAL_SCAN_TIPS.length;
+        tip.textContent = t(EXTERNAL_SCAN_TIPS[externalScanTipIndex]);
+    }, 7000);
 }
 
 function renderExternalConfigs() {

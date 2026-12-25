@@ -884,6 +884,67 @@ fun DashboardScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
+            if (externalLoading) {
+                item {
+                    val scanTips = remember {
+                        listOf(
+                            tr(
+                                "Обычный пинг показывает почти все публичные серверы рабочими, но при реальном подключении многие не открывают ни одного сайта. Поэтому здесь каждый сервер проходит настоящую проверку трафика.",
+                                "A plain ping makes most public servers look alive, even though many fail to load any site when you connect. Here, each server goes through a real traffic check."
+                            ),
+                            tr(
+                                "Публичные списки быстро устаревают: часть адресов уже не отвечает, часть режется по дороге. Проверка запускает ядро и пробует загрузить тестовые страницы через туннель.",
+                                "Public lists go stale quickly: some servers go offline, others get blocked along the way. The check starts the core and loads test pages through the tunnel."
+                            ),
+                            tr(
+                                "Показываем только серверы, через которые действительно открываются сайты. Так проще сразу подключиться, а не перебирать десятки пустых карточек вручную.",
+                                "Only servers that actually load pages show up here. It saves you from tapping through dozens of dead entries."
+                            ),
+                            tr(
+                                "Проверка занимает время, потому что серверы тестируются по очереди реальными HTTPS-запросами. Как только найдутся рабочие, они появятся в списке сразу.",
+                                "This takes a while because servers are tested one by one with real HTTPS requests. Working ones appear in the list as soon as they are found."
+                            ),
+                            tr(
+                                "Если ждать не хочется, нажмите «Стоп» и подключитесь к любому уже найденному серверу из списка.",
+                                "If you do not want to wait, tap Stop and connect to any server already found in the list."
+                            )
+                        )
+                    }
+                    var tipIndex by remember { mutableStateOf(0) }
+                    LaunchedEffect(externalLoading) {
+                        while (externalLoading) {
+                            kotlinx.coroutines.delay(7000)
+                            tipIndex = (tipIndex + 1) % scanTips.size
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp)
+                            .background(
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                RoundedCornerShape(10.dp)
+                            )
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .size(14.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            text = scanTips[tipIndex],
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            lineHeight = 17.sp
+                        )
+                    }
+                }
+            }
+
             if ((externalLoading || externalStatusText.startsWith(tr("Загрузка", "Download")) || externalStatusText.startsWith(tr("Проверка", "Checking"))) && externalConfigs.isEmpty()) {
                 item {
                     Column(

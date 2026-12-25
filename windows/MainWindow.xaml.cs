@@ -402,6 +402,13 @@ namespace Anarise
                         _ = RefreshExternalConfigsAsync();
                         break;
 
+                    case "checkCustomExternalList":
+                        _ = RefreshExternalConfigsAsync(
+                            node?["url"]?.ToString(),
+                            node?["content"]?.ToString(),
+                            node?["name"]?.ToString());
+                        break;
+
                     case "cancelExternal":
                         externalScanCts?.Cancel();
                         break;
@@ -1594,7 +1601,7 @@ namespace Anarise
             finally { validationSlots.Release(); }
         }
         // --- EXTERNAL CONFIGS FETCH ---
-        private async Task RefreshExternalConfigsAsync()
+        private async Task RefreshExternalConfigsAsync(string? customUrl = null, string? customContent = null, string? customName = null)
         {
             if (externalScanInProgress) return;
             if (isConnected)
@@ -1618,20 +1625,39 @@ namespace Anarise
                     PostToUi(new { action = "updateExternalStatus", statusText = "Проверка недоступна: VPN-модули не установлены. Подробности в логах." });
                     return;
                 }
-                PostToUi(new { action = "updateExternalStatus", statusText = "Загрузка свежих списков GitHub..." });
-                var sources = ExternalSources.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "external-sources.json"));
-                var loaded = await ExternalSourceLoader.FetchAsync(sources, LogToUi);
+                SourceLoadResult loaded;
+                int totalSources;
+                if (!string.IsNullOrWhiteSpace(customUrl))
+                {
+                    PostToUi(new { action = "updateExternalStatus", statusText = "Загрузка списка по ссылке..." });
+                    loaded = await ExternalSourceLoader.FetchCustomUrlAsync(customUrl, LogToUi);
+                    totalSources = 1;
+                }
+                else if (customContent != null)
+                {
+                    string label = string.IsNullOrWhiteSpace(customName) ? "файл" : customName.Trim();
+                    PostToUi(new { action = "updateExternalStatus", statusText = $"Чтение списка из {label}..." });
+                    loaded = ExternalSourceLoader.ParseCustomContent(customContent, label, LogToUi);
+                    totalSources = 1;
+                }
+                else
+                {
+                    PostToUi(new { action = "updateExternalStatus", statusText = "Загрузка свежих списков GitHub..." });
+                    var sources = ExternalSources.Load(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "external-sources.json"));
+                    loaded = await ExternalSourceLoader.FetchAsync(sources, LogToUi);
+                    totalSources = sources.Count;
+                }
                 var uniqueLinks = loaded.Links;
                 if (uniqueLinks.Count == 0)
                 {
                     PostToUi(new { action = "updateExternalConfigs", configs = new object[0] });
-                    PostToUi(new { action = "updateExternalStatus", statusText = $"Не удалось получить поддерживаемые конфигурации: источников с ошибками {loaded.FailedSources}/{sources.Count}. Подробности в логах." });
+                    PostToUi(new { action = "updateExternalStatus", statusText = $"Не удалось получить поддерживаемые конфигурации: источников с ошибками {loaded.FailedSources}/{totalSources}. Подробности в логах." });
                     return;
                 }
                 var live = new System.Collections.Concurrent.ConcurrentBag<ExternalScanCandidate>();
                 var scanResult = await ExternalConfigScanner.ScanAsync(
                     uniqueLinks, MeasurePingAsync, VerifyProxyTrafficAsync,
-                    checkedCount => PostToUi(new { action = "updateExternalStatus", statusText = $"Проверка конфигураций ({checkedCount}/{uniqueLinks.Count}); источников: {loaded.LoadedSources}/{sources.Count}..." }),
+                    checkedCount => PostToUi(new { action = "updateExternalStatus", statusText = $"Проверка конфигураций ({checkedCount}/{uniqueLinks.Count}); источников: {loaded.LoadedSources}/{totalSources}..." }),
                     trafficCount => PostToUi(new { action = "updateExternalStatus", statusText = $"Проверка HTTPS через VPN (проверено: {trafficCount}, найдено: {live.Count})..." }),
                     configBatchSize: ExternalConfigBatchSize, trafficBatchSize: ExternalTrafficBatchSize,
                     onVerified: candidate =>
@@ -1654,7 +1680,7 @@ namespace Anarise
                 string status = sortedConfigs.Count > 0 ? $"Трафик подтверждён: {full}, частичная доступность: {partial}"
                     : localErrors > 0 ? $"Трафик не подтверждён; ошибок проверки: {localErrors}. Подробности в логах."
                     : "Рабочий HTTPS-трафик не подтверждён";
-                PostToUi(new { action = "updateExternalStatus", statusText = status + $" (проверено: {scanResult.TrafficChecks}/{uniqueLinks.Count}; источников: {loaded.LoadedSources}/{sources.Count})" });
+                PostToUi(new { action = "updateExternalStatus", statusText = status + $" (проверено: {scanResult.TrafficChecks}/{uniqueLinks.Count}; источников: {loaded.LoadedSources}/{totalSources})" });
             }
             catch (OperationCanceledException)
             {

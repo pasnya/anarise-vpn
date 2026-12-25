@@ -49,4 +49,46 @@ public static class ExternalSourceLoader
         int loaded = results.Count(r => r.Count > 0);
         return new SourceLoadResult(ExternalSources.Interleave(results), loaded, sources.Count - loaded);
     }
+
+    public static async Task<SourceLoadResult> FetchCustomUrlAsync(string url, Action<string>? log = null)
+    {
+        if (!Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http"))
+            throw new InvalidDataException("Введите HTTP или HTTPS ссылку.");
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("AnariseVPN/1.5.2");
+        client.DefaultRequestHeaders.CacheControl = new CacheControlHeaderValue { NoCache = true };
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var response = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        response.EnsureSuccessStatusCode();
+        const int limit = 4 * 1024 * 1024;
+        if (response.Content.Headers.ContentLength > limit) throw new InvalidDataException("Размер списка превышает 4 МиБ.");
+        await using var input = await response.Content.ReadAsStreamAsync(timeout.Token);
+        using var output = new MemoryStream();
+        byte[] buffer = new byte[8192];
+        int read;
+        while ((read = await input.ReadAsync(buffer, timeout.Token)) > 0)
+        {
+            if (output.Length + read > limit) throw new InvalidDataException("Размер списка превышает 4 МиБ.");
+            output.Write(buffer, 0, read);
+        }
+        return ParseCustomContent(Encoding.UTF8.GetString(output.ToArray()), uri.Host, log);
+    }
+
+    public static SourceLoadResult ParseCustomContent(string content, string label, Action<string>? log = null)
+    {
+        var links = ExternalSources.ParseSubscription(content ?? "");
+        if (links.Count == 0)
+        {
+            var yaml = (content ?? "").Trim();
+            try { yaml = Encoding.UTF8.GetString(Convert.FromBase64String(yaml)); }
+            catch (FormatException) { }
+            if (System.Text.RegularExpressions.Regex.IsMatch(yaml, "type:\\s*['\"]?mieru"))
+                links.Add(yaml);
+        }
+        var unique = links.Distinct().ToList();
+        if (unique.Count > 0)
+            log?.Invoke($"{label}: {unique.Count} конфигураций");
+        return new SourceLoadResult(unique, unique.Count > 0 ? 1 : 0, unique.Count > 0 ? 0 : 1);
+    }
 }
