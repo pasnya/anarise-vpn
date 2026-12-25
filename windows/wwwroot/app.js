@@ -912,6 +912,10 @@ function syncSettingsUi() {
     document.getElementById('input-proxy-user').value = appState.settings.proxyUsername || '';
     document.getElementById('input-proxy-password').value = appState.settings.proxyPassword || '';
     document.getElementById('input-geo-routing-rules').value = appState.settings.geoRoutingRules || '';
+    const versionEl = document.getElementById('app-version');
+    if (versionEl && appState.settings.appVersion) {
+        versionEl.textContent = 'v' + appState.settings.appVersion;
+    }
     updateGeoRuleChoices();
     renderGeoRulesList();
     updateConnectionModeUi();

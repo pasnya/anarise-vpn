@@ -412,6 +412,7 @@ public sealed class MacAppController
             action = "updateSettings",
             settings = new
             {
+                appVersion = AppVersion,
                 theme,
                 killSwitch,
                 autostart,

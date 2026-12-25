@@ -119,6 +119,7 @@ namespace Anarise
 
             LoadSettings();
             if (vpnMode) systemProxy = false;
+            if (autostart) SetAutostartRegistry(true);
             LoadHistory();
             SaveSettings();
 
@@ -2224,6 +2225,7 @@ namespace Anarise
         {
             var settingsObj = new
             {
+                appVersion = AppVersion,
                 theme,
                 killSwitch = killSwitch,
                 autostart = autostart,
@@ -2379,33 +2381,115 @@ namespace Anarise
             }
         }
 
+        private const string AutostartTaskName = "AnariseVPN";
+
         private void SetAutostartRegistry(bool enable)
         {
             try
             {
-                using (RegistryKey? rk = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true))
+                // Always clean up the legacy Run key: Windows silently blocks
+                // requireAdministrator apps from launching via HKCU\...\Run.
+                try
                 {
-                    if (rk != null)
+                    using RegistryKey? rk = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run", true);
+                    rk?.DeleteValue("AnariseVPN", false);
+                }
+                catch { }
+
+                if (!enable)
+                {
+                    RunSchtasks($"/Delete /TN \"{AutostartTaskName}\" /F");
+                    return;
+                }
+
+                string? exePath = Process.GetCurrentProcess().MainModule?.FileName;
+                if (string.IsNullOrEmpty(exePath))
+                {
+                    LogToUi("Ошибка установки автозапуска: не удалось определить путь к исполняемому файлу.");
+                    return;
+                }
+
+                string exeDir = Path.GetDirectoryName(exePath) ?? "";
+                string userId = System.Security.Principal.WindowsIdentity.GetCurrent().Name;
+                string escapedUser = System.Security.SecurityElement.Escape(userId);
+                string escapedExe = System.Security.SecurityElement.Escape(exePath);
+                string escapedDir = System.Security.SecurityElement.Escape(exeDir);
+
+                string xml = $"""
+                    <?xml version="1.0" encoding="UTF-16"?>
+                    <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+                      <Triggers>
+                        <LogonTrigger>
+                          <Enabled>true</Enabled>
+                          <UserId>{escapedUser}</UserId>
+                          <Delay>PT5S</Delay>
+                        </LogonTrigger>
+                      </Triggers>
+                      <Principals>
+                        <Principal id="Author">
+                          <UserId>{escapedUser}</UserId>
+                          <LogonType>InteractiveToken</LogonType>
+                          <RunLevel>HighestAvailable</RunLevel>
+                        </Principal>
+                      </Principals>
+                      <Settings>
+                        <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                        <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                        <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                        <AllowHardTerminate>true</AllowHardTerminate>
+                        <StartWhenAvailable>true</StartWhenAvailable>
+                        <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+                        <Enabled>true</Enabled>
+                      </Settings>
+                      <Actions Context="Author">
+                        <Exec>
+                          <Command>{escapedExe}</Command>
+                          <WorkingDirectory>{escapedDir}</WorkingDirectory>
+                        </Exec>
+                      </Actions>
+                    </Task>
+                    """;
+
+                string tempXml = Path.Combine(Path.GetTempPath(), $"anarise-autostart-{Guid.NewGuid():N}.xml");
+                try
+                {
+                    File.WriteAllText(tempXml, xml, Encoding.Unicode);
+                    var (exitCode, output) = RunSchtasks($"/Create /TN \"{AutostartTaskName}\" /XML \"{tempXml}\" /F");
+                    if (exitCode != 0)
                     {
-                        if (enable)
-                        {
-                            string? exePath = Process.GetCurrentProcess().MainModule?.FileName;
-                            if (!string.IsNullOrEmpty(exePath))
-                            {
-                                rk.SetValue("AnariseVPN", $"\"{exePath}\"");
-                            }
-                        }
-                        else
-                        {
-                            rk.DeleteValue("AnariseVPN", false);
-                        }
+                        LogToUi($"Ошибка установки автозапуска (schtasks код {exitCode}): {output.Trim()}");
                     }
+                }
+                finally
+                {
+                    try { if (File.Exists(tempXml)) File.Delete(tempXml); } catch { }
                 }
             }
             catch (Exception ex)
             {
                 LogToUi("Ошибка установки автозапуска: " + ex.Message);
             }
+        }
+
+        private static (int ExitCode, string Output) RunSchtasks(string arguments)
+        {
+            using var proc = new Process
+            {
+                StartInfo = new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "schtasks.exe"),
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                }
+            };
+            proc.Start();
+            string stdout = proc.StandardOutput.ReadToEnd();
+            string stderr = proc.StandardError.ReadToEnd();
+            proc.WaitForExit(10000);
+            return (proc.ExitCode, string.IsNullOrWhiteSpace(stderr) ? stdout : stderr);
         }
 
         private void CheckForUpdates()

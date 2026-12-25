@@ -97,6 +97,7 @@ const englishLabels = {
     "Обход локальной сети (Bypass LAN)": "Bypass LAN",
     "Пускать трафик локальных сетей напрямую, минуя прокси": "Connect directly to local networks",
     "Диагностика": "Diagnostics",
+    "Версия": "Version",
     "Логи соединения": "Connection logs",
     "Копировать": "Copy",
     "Логи отсутствуют": "No logs yet",
