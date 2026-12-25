@@ -318,6 +318,13 @@
                             </span>
                             <span class="mode-option-tooltip" id="mode-system-proxy-tooltip" role="tooltip">Режим меняет системные настройки прокси. Через VPN идут приложения, которые используют системный прокси; остальные могут подключаться напрямую.</span>
                         </button>
+                        <button id="mode-proxy-only" class="connection-mode-option" type="button" aria-pressed="false" aria-describedby="mode-proxy-only-tooltip">
+                            <span class="mode-option-copy">
+                                <strong>Только прокси</strong>
+                                <span>Локальный порт</span>
+                            </span>
+                            <span class="mode-option-tooltip" id="mode-proxy-only-tooltip" role="tooltip">Запускает только локальный SOCKS5/HTTP-прокси на выбранных портах без изменения системного прокси и без TUN.</span>
+                        </button>
                     </div>
                 </section>
                 <div class="setting-card-clickable" id="btn-split-tunnel">

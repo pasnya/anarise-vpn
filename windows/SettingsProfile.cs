@@ -39,7 +39,7 @@ internal sealed record SettingsProfile
     {
         if (Format != "anarise-settings" || Version != 1 || !ValidTheme(Theme) ||
             GeoRoutingRules == null || GeoRoutingRules.Length > 16384) throw new InvalidDataException();
-        if (Desktop is { } d && (d.Mode is not ("tun" or "systemProxy") ||
+        if (Desktop is { } d && (d.Mode is not ("tun" or "systemProxy" or "proxyOnly") ||
             d.SocksPort is < 1 or > 65535 || d.HttpPort is < 1 or > 65535 || d.HttpPort == d.SocksPort))
             throw new InvalidDataException();
         var rules = GeoRouting.Parse(GeoRoutingRules);

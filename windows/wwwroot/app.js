@@ -534,6 +534,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     document.getElementById('mode-tun').addEventListener('click', () => selectConnectionMode('tun'));
     document.getElementById('mode-system-proxy').addEventListener('click', () => selectConnectionMode('systemProxy'));
+    document.getElementById('mode-proxy-only')?.addEventListener('click', () => selectConnectionMode('proxyOnly'));
 
     // Port inputs (save on blur to avoid excessive messages)
     document.getElementById('input-socks-port').addEventListener('change', (e) => {
@@ -921,9 +922,9 @@ function selectConnectionMode(mode) {
         showToast(t('Отключите VPN, чтобы сменить режим'));
         return;
     }
+    if (mode !== 'tun' && mode !== 'systemProxy' && mode !== 'proxyOnly') return;
     const vpnMode = mode === 'tun';
     const systemProxy = mode === 'systemProxy';
-    if (!vpnMode && !systemProxy) return;
     if (appState.settings.vpnMode === vpnMode && appState.settings.systemProxy === systemProxy) return;
 
     appState.settings.vpnMode = vpnMode;
@@ -935,16 +936,23 @@ function selectConnectionMode(mode) {
 function updateConnectionModeUi() {
     const tunButton = document.getElementById('mode-tun');
     const proxyButton = document.getElementById('mode-system-proxy');
+    const proxyOnlyButton = document.getElementById('mode-proxy-only');
     const note = document.getElementById('connection-mode-note');
     if (!tunButton || !proxyButton) return;
 
     const busy = appState.vpnState === 'CONNECTED' || appState.vpnState === 'CONNECTING';
     const tunSelected = appState.settings.vpnMode === true;
-    document.getElementById('active-mode').textContent = tunSelected ? 'TUN' : t('Системный прокси');
+    const systemProxySelected = !tunSelected && appState.settings.systemProxy !== false;
+    const proxyOnlySelected = !tunSelected && !systemProxySelected;
+    document.getElementById('active-mode').textContent = tunSelected
+        ? 'TUN'
+        : (proxyOnlySelected ? t('Только прокси') : t('Системный прокси'));
     tunButton.setAttribute('aria-pressed', String(tunSelected));
-    proxyButton.setAttribute('aria-pressed', String(!tunSelected));
+    proxyButton.setAttribute('aria-pressed', String(systemProxySelected));
+    if (proxyOnlyButton) proxyOnlyButton.setAttribute('aria-pressed', String(proxyOnlySelected));
     tunButton.disabled = busy;
     proxyButton.disabled = busy;
+    if (proxyOnlyButton) proxyOnlyButton.disabled = busy;
     if (note) note.innerText = busy
         ? t('Отключите VPN, чтобы сменить режим')
         : t('Выбор применяется при следующем подключении');

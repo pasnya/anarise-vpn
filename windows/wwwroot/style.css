@@ -1674,7 +1674,7 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
     text-transform: none;
     text-align: right;
 }
-.connection-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.connection-mode-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .connection-mode-option {
     position: relative;
     min-width: 0;
@@ -1798,7 +1798,7 @@ body { color: var(--color-text-primary); background: var(--color-background); fo
     .screen#screen-settings { padding:12px 18px; }
 }
 
-#mode-system-proxy-tooltip { left:auto; right:0; }
+#mode-system-proxy-tooltip, #mode-proxy-only-tooltip { left:auto; right:0; }
 #connection-duration-card { color:#316c60; font-size:12px; font-variant-numeric:tabular-nums; }
 #screen-main .exit-ip-card { flex-direction:row; align-items:center; justify-content:space-between; gap:8px; }
 .exit-ip-location { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

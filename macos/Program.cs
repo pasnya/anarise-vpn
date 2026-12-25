@@ -146,7 +146,7 @@ public sealed class MacAppController
     private readonly DesktopUpdateInstaller desktopUpdateInstaller = new();
     private int updateInstallStarted;
 
-    private const string AppVersion = "1.5.1";
+    private const string AppVersion = "1.5.2";
     private const string RequiredXrayVersion = "26.7.11";
     private const int ExternalConfigBatchSize = 200;
     private const int ExternalTrafficBatchSize = 30;
@@ -182,7 +182,7 @@ public sealed class MacAppController
         KillOrphanedProcesses();
         CleanupRuntimeConfigFiles();
         LoadSettings();
-        systemProxy = !vpnMode;
+        if (vpnMode) systemProxy = false;
         LoadHistory();
         SaveSettings();
     }
@@ -771,6 +771,10 @@ public sealed class MacAppController
                     throw new IOException("Не удалось сохранить состояние сети для аварийного восстановления.");
                 MacProxyManager.SetProxy(true, socksPort, httpPort, bypassLan, enableHttpProxy: activeEnableHttpProxy,
                     username: proxyAuthEnabled ? proxyUsername : null, password: proxyAuthEnabled ? proxyPassword : null);
+            }
+            else
+            {
+                LogToUi($"Локальный прокси запущен: SOCKS5 127.0.0.1:{socksPort}, HTTP 127.0.0.1:{httpPort} (без системного прокси и TUN).");
             }
 
             if (!MacNetworkStateGuard.RecordSession(
@@ -1373,7 +1377,7 @@ public sealed class MacAppController
         GeoRoutingRules = geoRoutingRules,
         Desktop = new()
         {
-            Mode = vpnMode ? "tun" : "systemProxy", SocksPort = socksPort, HttpPort = httpPort,
+            Mode = vpnMode ? "tun" : (systemProxy ? "systemProxy" : "proxyOnly"), SocksPort = socksPort, HttpPort = httpPort,
             BypassLan = bypassLan, ProxyAuthEnabled = proxyAuthEnabled
         }
     };
@@ -1387,7 +1391,7 @@ public sealed class MacAppController
         geoRoutingRules = profile.GeoRoutingRules;
         if (profile.Desktop is not { } d) return;
         vpnMode = d.Mode == "tun";
-        systemProxy = !vpnMode;
+        systemProxy = d.Mode == "systemProxy";
         socksPort = d.SocksPort;
         httpPort = d.HttpPort;
         bypassLan = d.BypassLan;
@@ -1902,6 +1906,11 @@ public sealed class MacAppController
         {
             vpnMode = false;
             systemProxy = true;
+        }
+        else if (string.Equals(mode, "proxyOnly", StringComparison.OrdinalIgnoreCase))
+        {
+            vpnMode = false;
+            systemProxy = false;
         }
         else
         {

@@ -55,7 +55,7 @@ namespace Anarise
         private string proxyPassword = LocalProxyCredentials.Create();
         private bool vpnMode = false;
         private bool systemProxy = true;
-        private const string AppVersion = "1.5.1";
+        private const string AppVersion = "1.5.2";
         private const string RequiredXrayVersion = "26.7.11";
         // Binary downloads can be several dozen megabytes and may be throttled by
         // GitHub/CDN or a corporate proxy. HttpClient's default 100-second timeout
@@ -118,7 +118,7 @@ namespace Anarise
             SystemProxyManager.SetKillSwitchBlocked(false);
 
             LoadSettings();
-            systemProxy = !vpnMode;
+            if (vpnMode) systemProxy = false;
             LoadHistory();
             SaveSettings();
 
@@ -820,7 +820,7 @@ namespace Anarise
                     // local SOCKS loop and matches modern open clients.
                     LogToUi("VPN-туннель Xray активирован (IPv4, удалённый DNS).");
                 }
-                else if (vpnMode || isMieru)
+                else if (vpnMode || (isMieru && systemProxy))
                 {
                     if (isMieru && !vpnMode)
                     {
@@ -844,36 +844,43 @@ namespace Anarise
                     LogToUi("Настройка системного прокси...");
                     SystemProxyManager.SetProxy(true, $"127.0.0.1:{httpPort}", bypassLan);
                 }
+                else
+                {
+                    LogToUi($"Локальный прокси запущен: SOCKS5 127.0.0.1:{socksPort}, HTTP 127.0.0.1:{httpPort} (без системного прокси и TUN).");
+                }
 
                 // Apply immediately to already-running browsers and prevent IPv6
                 // from bypassing the IPv4-only proxy/TUN route.
-                SystemProxyManager.SetChromiumQuicAllowed(false);
-                bool quicBlocked = SystemProxyManager.SetBrowserQuicBlocked(true);
-                bool ipv6Blocked = SystemProxyManager.SetIpv6Blocked(true);
-                if (useNativeXrayTun || vpnMode || isMieru)
+                if (vpnMode || systemProxy)
                 {
-                    SystemProxyManager.SetLanDnsBlocked(true);
-                }
-                if (!quicBlocked)
-                {
-                    // Keep the connection usable, like Throne: Xray routing and the
-                    // Chromium policy still provide QUIC fallback protection.
-                    LogToUi("Предупреждение: правило браузерного QUIC не применено; используется защита ядра Xray.");
-                }
-                if (!ipv6Blocked)
-                {
-                    // The VPN server itself is still IPv4-only (DoH A lookup). Do
-                    // not fail a valid profile because a local firewall policy is
-                    // managed by an antivirus or domain administrator.
-                    LogToUi("Предупреждение: правило блокировки IPv6 не применено; транспорт VPN-сервера остаётся IPv4.");
-                }
-                if (quicBlocked && ipv6Blocked)
-                {
-                    LogToUi("QUIC/HTTP3 отключён, соединение ограничено IPv4.");
-                }
-                else
-                {
-                    LogToUi("Ядро запущено в IPv4-режиме; дополнительные правила Windows применены частично.");
+                    SystemProxyManager.SetChromiumQuicAllowed(false);
+                    bool quicBlocked = SystemProxyManager.SetBrowserQuicBlocked(true);
+                    bool ipv6Blocked = SystemProxyManager.SetIpv6Blocked(true);
+                    if (useNativeXrayTun || vpnMode || (isMieru && systemProxy))
+                    {
+                        SystemProxyManager.SetLanDnsBlocked(true);
+                    }
+                    if (!quicBlocked)
+                    {
+                        // Keep the connection usable, like Throne: Xray routing and the
+                        // Chromium policy still provide QUIC fallback protection.
+                        LogToUi("Предупреждение: правило браузерного QUIC не применено; используется защита ядра Xray.");
+                    }
+                    if (!ipv6Blocked)
+                    {
+                        // The VPN server itself is still IPv4-only (DoH A lookup). Do
+                        // not fail a valid profile because a local firewall policy is
+                        // managed by an antivirus or domain administrator.
+                        LogToUi("Предупреждение: правило блокировки IPv6 не применено; транспорт VPN-сервера остаётся IPv4.");
+                    }
+                    if (quicBlocked && ipv6Blocked)
+                    {
+                        LogToUi("QUIC/HTTP3 отключён, соединение ограничено IPv4.");
+                    }
+                    else
+                    {
+                        LogToUi("Ядро запущено в IPv4-режиме; дополнительные правила Windows применены частично.");
+                    }
                 }
 
                 if (gen != connectionGeneration) return;
@@ -1681,7 +1688,7 @@ namespace Anarise
             GeoRoutingRules = geoRoutingRules,
             Desktop = new()
             {
-                Mode = vpnMode ? "tun" : "systemProxy", SocksPort = socksPort, HttpPort = httpPort,
+                Mode = vpnMode ? "tun" : (systemProxy ? "systemProxy" : "proxyOnly"), SocksPort = socksPort, HttpPort = httpPort,
                 BypassLan = bypassLan, ProxyAuthEnabled = proxyAuthEnabled, MinimizeToTray = minimizeToTray
             }
         };
@@ -1695,7 +1702,7 @@ namespace Anarise
             geoRoutingRules = profile.GeoRoutingRules;
             if (profile.Desktop is not { } d) return;
             vpnMode = d.Mode == "tun";
-            systemProxy = !vpnMode;
+            systemProxy = d.Mode == "systemProxy";
             socksPort = d.SocksPort;
             httpPort = d.HttpPort;
             bypassLan = d.BypassLan;
@@ -2279,7 +2286,7 @@ namespace Anarise
                     break;
                 case "bypassLan":
                     bypassLan = val;
-                    if (isConnected && !vpnMode)
+                    if (isConnected && !vpnMode && systemProxy)
                     {
                         SystemProxyManager.SetProxy(true, $"127.0.0.1:{httpPort}", bypassLan);
                     }
@@ -2340,6 +2347,11 @@ namespace Anarise
             {
                 vpnMode = false;
                 systemProxy = true;
+            }
+            else if (string.Equals(mode, "proxyOnly", StringComparison.OrdinalIgnoreCase))
+            {
+                vpnMode = false;
+                systemProxy = false;
             }
             else
             {
