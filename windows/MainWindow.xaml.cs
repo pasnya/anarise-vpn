@@ -2565,7 +2565,17 @@ namespace Anarise
                 });
                 PostToUi(new { action = "updateInstallStarting", message = "Установщик запущен. Приложение сейчас перезапустится…" });
                 await Task.Delay(300);
-                await Dispatcher.InvokeAsync(() => Application.Current?.Shutdown());
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    isExplicitExit = true;
+                    if (trayIcon != null)
+                    {
+                        trayIcon.Visible = false;
+                        trayIcon.Dispose();
+                        trayIcon = null;
+                    }
+                    Application.Current?.Shutdown();
+                });
             }
             catch (Exception ex)
             {

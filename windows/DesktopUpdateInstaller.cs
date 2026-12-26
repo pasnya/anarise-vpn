@@ -33,21 +33,33 @@ public sealed class DesktopUpdateInstaller
         $backup = "$InstallDirectory.update-backup-$PID"
         try {
             while (Get-Process -Id $ProcessId -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 500 }
+            Start-Sleep -Milliseconds 300
             if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
             New-Item -ItemType Directory -Path $stage | Out-Null
             Expand-Archive -LiteralPath $ArchivePath -DestinationPath $stage -Force
             $newExe = Join-Path $stage 'Anarise.exe'
             if (-not (Test-Path -LiteralPath $newExe -PathType Leaf)) { throw 'В архиве обновления нет Anarise.exe.' }
-            Move-Item -LiteralPath $InstallDirectory -Destination $backup
+            $moved = $false
+            for ($attempt = 1; $attempt -le 10; $attempt++) {
+                try {
+                    Move-Item -LiteralPath $InstallDirectory -Destination $backup -ErrorAction Stop
+                    $moved = $true
+                    break
+                } catch {
+                    if ($attempt -eq 10) { throw }
+                    Start-Sleep -Milliseconds 500
+                }
+            }
+            if (-not $moved) { throw 'Не удалось переместить каталог установки.' }
             try {
-                Move-Item -LiteralPath $stage -Destination $InstallDirectory
+                Move-Item -LiteralPath $stage -Destination $InstallDirectory -ErrorAction Stop
             } catch {
-                Move-Item -LiteralPath $backup -Destination $InstallDirectory
+                Move-Item -LiteralPath $backup -Destination $InstallDirectory -ErrorAction SilentlyContinue
                 throw
             }
-            Remove-Item -LiteralPath $backup -Recurse -Force
+            Remove-Item -LiteralPath $backup -Recurse -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $ArchivePath -Force -ErrorAction SilentlyContinue
-            Start-Process -FilePath (Join-Path $InstallDirectory 'Anarise.exe')
+            Start-Process -FilePath (Join-Path $InstallDirectory 'Anarise.exe') -WorkingDirectory $InstallDirectory
         } catch {
             if ((Test-Path -LiteralPath $backup) -and -not (Test-Path -LiteralPath $InstallDirectory)) {
                 Move-Item -LiteralPath $backup -Destination $InstallDirectory -ErrorAction SilentlyContinue
@@ -227,12 +239,15 @@ public sealed class DesktopUpdateInstaller
             throw new InvalidOperationException("Не удалось определить путь установленного приложения.");
         string installDirectory = Path.GetDirectoryName(executable)!;
         string updaterPath = Path.Combine(updateDirectory, "Apply-WindowsUpdate.ps1");
-        File.WriteAllText(updaterPath, WindowsUpdaterScript);
+        // Windows PowerShell 5.1 reads UTF-8 files without BOM as ANSI (CP1251/1252),
+        // which breaks Cyrillic literals and causes a silent ParseError when hidden.
+        File.WriteAllText(updaterPath, WindowsUpdaterScript, new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
 
         bool needsElevation = !CanWriteTo(installDirectory);
         var start = new ProcessStartInfo
         {
             FileName = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"),
+            WorkingDirectory = updateDirectory,
             UseShellExecute = true,
             Verb = needsElevation ? "runas" : string.Empty,
             WindowStyle = ProcessWindowStyle.Hidden
@@ -259,10 +274,11 @@ public sealed class DesktopUpdateInstaller
             throw new InvalidOperationException("Сначала переместите ANARISE VPN в папку «Программы», затем повторите обновление.");
 
         string updaterPath = Path.Combine(updateDirectory, "Apply-MacUpdate.sh");
-        File.WriteAllText(updaterPath, MacUpdaterScript);
+        File.WriteAllText(updaterPath, MacUpdaterScript.Replace("\r\n", "\n"), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         var start = new ProcessStartInfo
         {
             FileName = "/bin/bash",
+            WorkingDirectory = updateDirectory,
             UseShellExecute = false,
             CreateNoWindow = true
         };

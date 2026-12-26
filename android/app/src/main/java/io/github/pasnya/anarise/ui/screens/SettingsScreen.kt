@@ -19,6 +19,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -229,9 +231,10 @@ fun SettingsScreen(
                 OutlinedButton(onClick = onDiagnostics, modifier = Modifier.fillMaxWidth()) {
                     Text(tr("Диагностика · журнал соединения", "Diagnostics · Connection log"))
                 }
-                val appVersion = remember(context) {
+                val appContext = LocalContext.current
+                val appVersion = remember(appContext) {
                     runCatching {
-                        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+                        appContext.packageManager.getPackageInfo(appContext.packageName, 0).versionName ?: ""
                     }.getOrDefault("")
                 }
                 if (appVersion.isNotBlank()) {
